@@ -1,0 +1,29 @@
+{
+  "$schema": "./wrap.config.schema.json",
+  "evidence": {
+    "viewports": [[1440, 900], [390, 844]],
+    "themes": ["light"],
+    "baseRef": "origin/main",
+    "recording": { "format": "gif", "maxSeconds": 20, "fps": 10, "captions": true },
+    "mask": [".timestamp", "[data-avatar]", "[data-testid='clock']"],
+    "outDir": ".wrap"
+  },
+  "rationale": {
+    "minDecisions": 1,
+    "requireAlternatives": true,
+    "requireSelfCritique": true,
+    "selfAnswerFirst": true,
+    "maxOpenQuestions": 5
+  },
+  "review": {
+    "mode": "server",
+    "port": 7391,
+    "requireVerdictOnEach": true,
+    "allowBulkApprove": true
+  },
+  "sections": ["summary", "decisions", "architecture", "visual", "interaction", "risks", "questions"],
+  "strictness": "standard",
+  "sync": {
+    "targets": ["CLAUDE.md", "AGENTS.md", ".cursorrules", ".github/copilot-instructions.md"]
+  }
+}

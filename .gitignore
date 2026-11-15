@@ -1,0 +1,7 @@
+# wrap working output — cycles are per-branch and ephemeral.
+# Committed examples live in examples/ instead.
+.wrap/
+
+node_modules/
+*.log
+.DS_Store

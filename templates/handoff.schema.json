@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wrap.dev/handoff.schema.json",
+  "title": "wrap handoff",
+  "description": "Agent-agnostic contract for an end-of-cycle handoff. Claude Code, Codex, and any other agent emit this identical shape; the renderer is shared.",
+  "type": "object",
+  "required": ["wrapVersion", "cycle", "summary", "decisions"],
+  "properties": {
+    "wrapVersion": { "const": "2.0.0" },
+    "cycle": {
+      "type": "object",
+      "required": ["id", "title", "agent", "baseRef", "headRef"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "title": { "type": "string", "maxLength": 80 },
+        "agent": { "type": "string", "description": "e.g. claude-code@2.1, codex-cli, gpt-5-codex" },
+        "baseRef": { "type": "string" },
+        "headRef": { "type": "string" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "previewUrl": { "type": ["string", "null"], "description": "staging/branch-preview URL if one exists" }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["headline", "narrative", "stats"],
+      "properties": {
+        "headline": { "type": "string", "maxLength": 120 },
+        "narrative": { "type": "string", "description": "2-4 sentences. What changed and why it was asked for." },
+        "stats": {
+          "type": "object",
+          "properties": {
+            "filesChanged": { "type": ["integer", "null"] },
+            "insertions": { "type": ["integer", "null"] },
+            "deletions": { "type": ["integer", "null"] },
+            "testsAdded": { "type": ["integer", "null"] },
+            "testsPassing": { "type": ["string", "null"], "description": "e.g. '142/142'. null if not run." },
+            "buildStatus": { "enum": ["pass", "fail", "not-run", null] }
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "change"],
+            "properties": {
+              "path": { "type": "string" },
+              "change": { "enum": ["added", "modified", "deleted", "renamed"] },
+              "insertions": { "type": "integer" },
+              "deletions": { "type": "integer" },
+              "note": { "type": "string", "description": "one line: why this file was touched" }
+            }
+          }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The why. One entry per choice a competent engineer could have made differently.",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "chose", "because", "confidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "kind": { "enum": ["technical", "design", "product", "tradeoff"] },
+          "chose": { "type": "string" },
+          "because": { "type": "string" },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["option", "rejectedBecause"],
+              "properties": {
+                "option": { "type": "string" },
+                "rejectedBecause": { "type": "string" },
+                "viable": { "type": "boolean", "description": "true = reasonable person could pick this; surfaced prominently" }
+              }
+            }
+          },
+          "selfCritique": { "type": "string", "description": "Strongest honest case against what was shipped." },
+          "confidence": { "enum": ["high", "medium", "low"] },
+          "reversibility": { "enum": ["trivial", "moderate", "hard", "one-way-door"] },
+          "blastRadius": { "type": "string", "description": "what breaks if this is wrong" },
+          "evidenceRefs": { "type": "array", "items": { "type": "string" }, "description": "evidence ids shown beside this decision" }
+        }
+      }
+    },
+    "reversals": {
+      "type": "array",
+      "description": "Changes of mind during the cycle. High-signal; rendered prominently rather than hidden.",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "trigger"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "trigger": { "type": "string", "description": "what caused the reversal" },
+          "costOfNotCatching": { "type": "string" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "enum": ["screenshot-pair", "screenshot", "recording", "diagram", "code-diff", "api-pair", "metric"] },
+          "caption": { "type": "string" },
+          "why": { "type": "string", "description": "the design/technical reasoning rendered ADJACENT to this evidence" },
+          "before": { "type": "string", "description": "path or inline source" },
+          "after": { "type": "string" },
+          "src": { "type": "string" },
+          "format": { "enum": ["png", "jpg", "gif", "mp4", "webm", "mermaid", "svg"] },
+          "viewport": { "type": "string", "description": "e.g. 1440x900 @ light" },
+          "durationSeconds": { "type": "number" },
+          "captions": {
+            "type": "array",
+            "description": "step annotations for recordings — without these a recording is unreadable",
+            "items": {
+              "type": "object",
+              "required": ["atSeconds", "text"],
+              "properties": { "atSeconds": { "type": "number" }, "text": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "evidenceGaps": {
+      "type": "array",
+      "description": "Things that should have been captured but weren't, with the reason. Honest > silent.",
+      "items": {
+        "type": "object",
+        "required": ["what", "why"],
+        "properties": { "what": { "type": "string" }, "why": { "type": "string" } }
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["risk", "severity"],
+        "properties": {
+          "risk": { "type": "string" },
+          "severity": { "enum": ["low", "medium", "high"] },
+          "mitigation": { "type": "string" },
+          "detectedBy": { "type": "string", "description": "what would catch this in prod" }
+        }
+      }
+    },
+    "notDone": {
+      "type": "array",
+      "description": "Explicitly out of scope or deferred. Prevents the human assuming coverage.",
+      "items": { "type": "string" }
+    },
+    "openQuestions": {
+      "type": "array",
+      "description": "grill-me rules: one at a time, each with a recommendation, never ask what the agent could resolve itself.",
+      "items": {
+        "type": "object",
+        "required": ["id", "question", "recommendation", "selfAnswered"],
+        "properties": {
+          "id": { "type": "string" },
+          "question": { "type": "string" },
+          "recommendation": { "type": "string", "description": "the agent's recommended answer — the default the human can accept with one click" },
+          "reasoning": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "selfAnswered": {
+            "type": "object",
+            "required": ["attempted"],
+            "description": "Proof the agent tried to resolve this itself before escalating.",
+            "properties": {
+              "attempted": { "type": "boolean" },
+              "sources": { "type": "array", "items": { "type": "string" }, "description": "files, commands, docs consulted" },
+              "whyEscalated": { "type": "string", "description": "why the codebase could not settle it" }
+            }
+          },
+          "blocking": { "type": "boolean" }
+        }
+      }
+    },
+    "verification": {
+      "type": "array",
+      "description": "How the human can check this themselves in under a minute.",
+      "items": {
+        "type": "object",
+        "required": ["step"],
+        "properties": { "step": { "type": "string" }, "command": { "type": "string" }, "expect": { "type": "string" } }
+      }
+    }
+  }
+}

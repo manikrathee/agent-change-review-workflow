@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Typecheck, then validate the committed example against the schema and
+      # the evidence minimums, then fail if any agent adapter has drifted from
+      # the skill version.
+      - run: npm test
+
+      # The renderer is the part no agent touches, so a broken render is silent
+      # until a human opens a report. Build one and assert it is non-trivial.
+      - name: Render the example
+        run: |
+          npm run render:example
+          size=$(wc -c < examples/staging-branch-previews/report.html)
+          echo "report.html = ${size} bytes"
+          test "$size" -gt 20000
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: example-report
+          path: examples/staging-branch-previews/report.html

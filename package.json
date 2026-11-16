@@ -1,0 +1,45 @@
+{
+  "name": "agent-change-review-workflow",
+  "version": "2.0.0",
+  "description": "End-of-cycle handoff skill for coding agents: the why beside the evidence, with approve/reject/modify on every item",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manikrathee/agent-change-review-workflow.git"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "agent-skill",
+    "code-review",
+    "skill-md"
+  ],
+  "bin": {
+    "wrap": "./scripts/wrap.ts"
+  },
+  "files": [
+    "SKILL.md",
+    "scripts/",
+    "templates/",
+    "reference/",
+    "adapters/",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "wrap": "tsx scripts/wrap.ts",
+    "verify:example": "tsx scripts/wrap.ts verify examples/staging-branch-previews",
+    "render:example": "tsx scripts/wrap.ts render examples/staging-branch-previews",
+    "check:adapters": "tsx scripts/wrap.ts sync --check",
+    "test": "npm run typecheck && npm run verify:example && npm run check:adapters",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.12",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

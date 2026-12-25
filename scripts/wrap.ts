@@ -14,14 +14,20 @@ import { createServer } from 'node:http';
 import { join, dirname, extname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { KINDS, DEFAULT_MATRIX, resolveSurfaces, expandMatrix, type Surface, type SurfaceKind } from './surfaces.ts';
+import { pair } from './pair.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = resolve(HERE, '..');
-const VERSION = '2.0.0';
+const VERSION = '3.0.0';
+/** Handoffs from this version are still read, with a deprecation warning. */
+const COMPAT = new Set(['2.0.0']);
 
 type Strictness = 'lenient' | 'standard' | 'strict';
 interface Config {
-  evidence: { viewports: [number, number][]; themes: string[]; baseRef: string;
+  /** Declared surfaces. Absent means a v2 config, migrated to a single web surface. */
+  surfaces?: Surface[];
+  evidence: { viewports?: [number, number][]; themes?: string[]; baseRef: string;
     recording: { format: string; maxSeconds: number; captions: boolean }; mask: string[]; outDir: string };
   rationale: { minDecisions: number; requireAlternatives: boolean; requireSelfCritique: boolean;
     selfAnswerFirst: boolean; maxOpenQuestions: number };
@@ -63,7 +69,11 @@ function verify(dir: string, cfg: Config): Issue[] {
   const warn = (path: string, msg: string) =>
     out.push({ level: strict ? 'error' : 'warn', path, msg });
 
-  if (h.wrapVersion !== VERSION) err('wrapVersion', `expected ${VERSION}, got ${h.wrapVersion}`);
+  if (h.wrapVersion !== VERSION) {
+    if (COMPAT.has(h.wrapVersion))
+      warn('wrapVersion', `${h.wrapVersion} is readable but deprecated — v${VERSION} adds surfaces; re-emit when convenient`);
+    else err('wrapVersion', `expected ${VERSION}, got ${h.wrapVersion}`);
+  }
   for (const k of ['id', 'title', 'agent', 'baseRef', 'headRef'])
     if (!h.cycle?.[k]) err(`cycle.${k}`, 'required');
   if (!h.summary?.narrative) err('summary.narrative', 'required');
@@ -96,14 +106,58 @@ function verify(dir: string, cfg: Config): Issue[] {
   if ((h.openQuestions ?? []).length > cfg.rationale.maxOpenQuestions)
     warn('openQuestions', `${h.openQuestions.length} questions exceeds max ${cfg.rationale.maxOpenQuestions} — most should have been self-answered`);
 
-  // evidence minimums
+  // evidence minimums, driven by the surfaces this change touched
   const ev = h.evidence ?? [];
-  const kinds = new Set(decs.map((d: any) => d.kind));
-  const has = (t: string) => ev.some((e: any) => e.type === t);
-  if (kinds.has('design') && !has('screenshot-pair'))
-    warn('evidence', 'a design decision with no before/after screenshot pair');
+  // A handoff records the surfaces ITS cycle touched, which is what makes it
+  // readable on its own. Those win over the local config — otherwise verifying
+  // a handoff from another project fails against this project's surfaces.
+  // The config still supplies the capture matrix where the ids line up.
+  const configSurfaces = new Map(resolveSurfaces(cfg).map(s => [s.id, s]));
+  const surfaces: Surface[] = Array.isArray(h.surfaces) && h.surfaces.length
+    ? h.surfaces.map((s: any) => ({
+        ...s,
+        matrix: s.matrix ?? configSurfaces.get(s.id)?.matrix ?? DEFAULT_MATRIX[s.kind as SurfaceKind] ?? {},
+      }))
+    : [...configSurfaces.values()];
+  const byId = new Map(surfaces.map(s => [s.id, s]));
+
+  // An evidence item or decision may name a surface; an unknown id is a typo
+  // that would otherwise silently skip every check below.
+  for (const [i, e] of ev.entries())
+    if (e.surface && !byId.has(e.surface))
+      err(`evidence[${i}].surface`, `"${e.surface}" is not a declared surface (${[...byId.keys()].join(', ') || 'none declared'})`);
+
+  const touched = new Set<string>(
+    [...decs, ...ev].map((x: any) => x.surface).filter((x: any): x is string => typeof x === 'string'));
+
+  for (const id of touched) {
+    const surface = byId.get(id);
+    if (!surface) continue;
+    const spec = KINDS[surface.kind];
+    if (!spec) { err('surfaces', `unknown surface kind "${surface.kind}"`); continue; }
+    if (surface.skip) continue;
+
+    const mine = ev.filter((e: any) => e.surface === id);
+    if (!mine.some((e: any) => spec.evidence.accepts.includes(e.type)))
+      warn(`evidence[${id}]`, `${spec.label}: ${spec.evidence.requires}`);
+
+    if (spec.evidence.wantsRecording && !mine.some((e: any) => e.type === 'recording'))
+      warn(`evidence[${id}]`, `${spec.label}: ${spec.evidence.requires}`);
+
+    // A pair per capture condition. Falling short is normal and fine — it just
+    // has to be stated, so the human knows the matrix was not fully covered.
+    const conditions = expandMatrix(surface);
+    const covered = new Set(mine.map((e: any) => e.matrix).filter(Boolean));
+    const missing = conditions.filter(c => !covered.has(c));
+    if (conditions.length > 1 && missing.length && !(h.evidenceGaps ?? []).length)
+      warn(`evidence[${id}]`, `no evidence for ${missing.length}/${conditions.length} capture conditions (${missing.slice(0, 3).join('; ')}${missing.length > 3 ? '; …' : ''}) and no evidenceGaps entry explaining why`);
+  }
+
   if (ev.some((e: any) => e.type === 'recording' && cfg.evidence.recording.captions && !(e.captions?.length)))
     warn('evidence', 'a recording without captions is unreadable — annotate what to watch for');
+  for (const [i, e] of ev.entries())
+    if (e.type === 'terminal-pair' && !e.before && !e.after)
+      err(`evidence[${i}]`, 'a terminal-pair needs before and after text');
 
   ev.forEach((e: any, i: number) => {
     if (!e.why) warn(`evidence[${i}].why`, 'evidence without reasoning beside it is just a picture');
@@ -120,7 +174,17 @@ function verify(dir: string, cfg: Config): Issue[] {
 
 /* ---------------------------------------------------------------- render */
 
-function inlineMedia(h: any, dir: string): any {
+/**
+ * Media budget. The page base64-inlines media so a report is one portable file,
+ * but a multi-surface cycle can hold twenty screenshots. Past the budget,
+ * files stay external and the report says so, rather than producing a document
+ * too large to open or publish.
+ */
+const INLINE_BUDGET = 12 * 1024 * 1024;
+
+function inlineMedia(h: any, dir: string): { data: any; external: string[] } {
+  let used = 0;
+  const external: string[] = [];
   const walk = (o: any): any => {
     if (Array.isArray(o)) return o.map(walk);
     if (o && typeof o === 'object') {
@@ -130,8 +194,14 @@ function inlineMedia(h: any, dir: string): any {
             && !/^(https?:|data:)/.test(v) && existsSync(join(dir, v))) {
           const ext = extname(v).toLowerCase();
           if (MIME[ext]) {
-            n[k] = `data:${MIME[ext]};base64,${readFileSync(join(dir, v)).toString('base64')}`;
-            continue;
+            const buf = readFileSync(join(dir, v));
+            // base64 is ~4/3 of the raw bytes.
+            if (used + buf.length * 1.34 <= INLINE_BUDGET) {
+              used += buf.length * 1.34;
+              n[k] = `data:${MIME[ext]};base64,${buf.toString('base64')}`;
+              continue;
+            }
+            external.push(v);
           }
         }
         n[k] = walk(v);
@@ -140,16 +210,68 @@ function inlineMedia(h: any, dir: string): any {
     }
     return o;
   };
-  return walk(h);
+  const data = walk(h);
+  return { data, external };
+}
+
+/**
+ * Pre-render mermaid to SVG so the report does not depend on a CDN at view
+ * time. Without this the page silently shows no diagrams offline, behind a
+ * strict network policy, or once the pinned CDN version goes away — and a
+ * review report that quietly drops its architecture diagrams is worse than one
+ * that never had them.
+ */
+function prerenderDiagrams(h: any, dir: string): { count: number; ok: boolean } {
+  const diagrams = (h.evidence ?? []).filter((e: any) => e.type === 'diagram');
+  if (!diagrams.length) return { count: 0, ok: true };
+  try { execSync('mmdc --version', { stdio: 'ignore' }); }
+  catch { return { count: diagrams.length, ok: false }; }
+
+  const tmp = join(dir, '.mmd');
+  mkdirSync(tmp, { recursive: true });
+  let n = 0;
+  for (const [i, e] of diagrams.entries()) {
+    for (const half of ['before', 'after'] as const) {
+      const src = e[half];
+      if (typeof src !== 'string' || !src.trim()) continue;
+      const inFile = join(tmp, `d${i}-${half}.mmd`);
+      const outFile = join(tmp, `d${i}-${half}.svg`);
+      try {
+        writeFileSync(inFile, src);
+        execSync(`mmdc -i ${JSON.stringify(inFile)} -o ${JSON.stringify(outFile)} -b transparent`,
+          { stdio: 'ignore', timeout: 60_000 });
+        e[`${half}Svg`] = readFileSync(outFile, 'utf8');
+        n++;
+      } catch { /* leave it to the client-side fallback */ }
+    }
+  }
+  return { count: n, ok: true };
 }
 
 function render(dir: string): string {
   const h = JSON.parse(readFileSync(join(dir, 'handoff.json'), 'utf8'));
   const tpl = readFileSync(join(SKILL_ROOT, 'templates/report.template.html'), 'utf8');
-  const data = inlineMedia(h, dir);
-  const html = tpl
+
+  const dia = prerenderDiagrams(h, dir);
+  if (!dia.ok)
+    console.log(`  ! ${dia.count} diagram(s) left to the CDN fallback — install @mermaid-js/mermaid-cli for an offline-safe report`);
+
+  const { data, external } = inlineMedia(h, dir);
+  if (external.length)
+    console.log(`  ! ${external.length} file(s) over the inline budget, left external — keep media/ beside report.html`);
+
+  let html = tpl
     .replace('__TITLE__', `${h.cycle.title} · wrap`)
     .replace('__HANDOFF__', JSON.stringify(data).replace(/</g, '\\u003c'));
+
+  // Every diagram pre-rendered means the CDN script is dead weight and a
+  // network request the viewer does not need. Drop it; keep it otherwise.
+  const diagrams = (h.evidence ?? []).filter((e: any) => e.type === 'diagram');
+  const allPrerendered = diagrams.length > 0
+    && diagrams.every((e: any) => (!e.before || e.beforeSvg) && (!e.after || e.afterSvg));
+  if (allPrerendered || diagrams.length === 0)
+    html = html.replace(/\n?\s*<script src="https:\/\/cdnjs\.cloudflare\.com[^>]*><\/script>/, '');
+
   const out = join(dir, 'report.html');
   writeFileSync(out, html);
   return out;
@@ -217,6 +339,112 @@ function resume(dir: string) {
   }
   out.push(`When these are done, run \`wrap\` again. The chain of reports is the decision log.`);
   console.log(out.join('\n'));
+}
+
+/* ---------------------------------------------------------------- doctor */
+
+/**
+ * Report which capture tooling is actually available for the surfaces this
+ * project declares. Without this an agent discovers mid-cycle that simctl is
+ * not on a Linux box, after the work is done and the evidence is owed.
+ */
+function doctor(cfg: Config): number {
+  const surfaces = resolveSurfaces(cfg);
+  if (!surfaces.length) {
+    console.log('  No surfaces declared. Add a `surfaces` array to wrap.config.json —');
+    console.log('  see the surface kinds in scripts/surfaces.ts. Without one, wrap cannot');
+    console.log('  tell what evidence a change owes.');
+    return 1;
+  }
+
+  console.log(`  platform: ${process.platform}  ·  surfaces: ${surfaces.length}\n`);
+  let blocked = 0;
+
+  for (const s of surfaces) {
+    const spec = KINDS[s.kind];
+    if (!spec) { console.log(`  ? ${s.id}: unknown kind "${s.kind}"`); blocked++; continue; }
+
+    const conditions = expandMatrix(s);
+    console.log(`  ${s.id}  (${spec.label})`);
+    console.log(`     ${conditions.length} capture condition${conditions.length === 1 ? '' : 's'}: ${conditions.slice(0, 4).join('; ')}${conditions.length > 4 ? '; …' : ''}`);
+    console.log(`     owes: ${spec.evidence.requires}`);
+
+    if (s.skip) { console.log(`     SKIPPED: ${s.skip}`); console.log(''); continue; }
+
+    for (const t of spec.tools) {
+      if (t.onlyOn && !t.onlyOn.includes(process.platform)) {
+        console.log(`     n/a  ${t.purpose} — needs ${t.onlyOn.join(' or ')}, this is ${process.platform}`);
+        blocked++;
+        continue;
+      }
+      let ok = false;
+      try { execSync(t.check, { stdio: 'ignore' }); ok = true; } catch { ok = false; }
+      if (ok) console.log(`     ok   ${t.purpose}`);
+      else {
+        console.log(`     MISS ${t.purpose}`);
+        if (t.install) console.log(`          install: ${t.install}`);
+        blocked++;
+      }
+    }
+    if (spec.adapter) console.log(`     adapter: ${spec.adapter}`);
+    if (spec.notes) console.log(`     note: ${spec.notes}`);
+    console.log('');
+  }
+
+  if (blocked) {
+    console.log(`  ${blocked} capture path${blocked === 1 ? '' : 's'} unavailable here.`);
+    console.log('  That is not necessarily a failure: capture what you can, and record what');
+    console.log('  you could not in evidenceGaps[] with the real reason. Marking a surface');
+    console.log('  `skip` with a reason silences it for environments that genuinely cannot');
+    console.log('  reach it (an iOS simulator from Linux CI, for example).');
+  } else {
+    console.log('  Every declared surface can be captured here.');
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ pair */
+
+function pairCmd(dir: string) {
+  const { evidence, unmatched } = pair(dir);
+  if (!evidence.length && !unmatched.length) {
+    console.log('  No capture-*-before.json / -after.json in ' + dir);
+    console.log('  Run a capture adapter twice — once at the base commit, once at HEAD.');
+    return;
+  }
+  for (const e of evidence) {
+    const pct = e.diff
+      ? (e.diff.sizeChanged
+          ? `  resized ${e.diff.sizeChanged.before} → ${e.diff.sizeChanged.after}, ${e.diff.changedPercent}% of the overlap changed`
+          : `  ${e.diff.changedPercent}% changed`)
+      : '';
+    console.log(`  paired  ${e.surface ?? '?'}  ${e.matrix ?? e.command ?? e.caption ?? ''}${pct}`);
+    if (e.diff?.note) console.log(`          ${e.diff.note}`);
+  }
+  // An unmatched half is a silently broken pair: the report would show one side
+  // and the reviewer would not know the other was meant to exist.
+  for (const u of unmatched)
+    console.log(`  UNPAIRED  ${u.label} with no counterpart: ${u.key.replace(/\|+$/, '')}`);
+
+  const hPath = join(dir, 'handoff.json');
+  if (existsSync(hPath)) {
+    const h = JSON.parse(readFileSync(hPath, 'utf8'));
+    const existing = new Map((h.evidence ?? []).map((e: any) => [e.id, e]));
+    for (const [i, e] of evidence.entries()) {
+      const id = e.id ?? `${e.surface ?? 'ev'}-${i + 1}`;
+      // Existing first so a human-written `why` or `caption` survives a
+      // re-capture; the new capture then overwrites the mechanical fields
+      // (paths, diff, matrix) that it alone is authoritative for.
+      existing.set(id, { ...(existing.get(id) as any ?? {}), ...e, id });
+    }
+    h.evidence = [...existing.values()];
+    writeFileSync(hPath, JSON.stringify(h, null, 2));
+    console.log(`\n  Merged ${evidence.length} item(s) into handoff.json. Add a \`why\` to each — a`);
+    console.log('  picture without the reasoning beside it is the thing wrap exists to prevent.');
+  } else {
+    writeFileSync(join(dir, 'paired-evidence.json'), JSON.stringify(evidence, null, 2));
+    console.log(`\n  No handoff.json yet; wrote paired-evidence.json`);
+  }
 }
 
 /* ------------------------------------------------------------------ sync */
@@ -293,6 +521,7 @@ function init(id: string, cfg: Config) {
     summary: { headline: '', narrative: '',
       stats: { filesChanged: m ? +m[1] : null, insertions: m?.[2] ? +m[2] : null, deletions: m?.[3] ? +m[3] : null,
         testsAdded: null, testsPassing: null, buildStatus: 'not-run' }, files: [] },
+    surfaces: resolveSurfaces(cfg).map(s => ({ id: s.id, kind: s.kind, label: s.label ?? null })),
     decisions: [], reversals: [], evidence: [], evidenceGaps: [], risks: [], notDone: [],
     openQuestions: [], verification: [],
   };
@@ -315,7 +544,7 @@ const latest = () => {
 };
 // Resolved lazily: `sync` and `init` need no cycle directory, and `latest()`
 // exits when none exist — eager resolution broke `sync` on a fresh repo.
-const needsCycle = new Set(['verify', 'render', 'review', 'resume']);
+const needsCycle = new Set(['verify', 'render', 'review', 'resume', 'pair']);
 const dir = needsCycle.has(cmd ?? '')
   ? (arg && !arg.startsWith('--') ? resolve(arg) : latest())
   : '';
@@ -333,10 +562,14 @@ switch (cmd) {
   case 'review': serve(dir, cfg); break;
   case 'resume': resume(dir); break;
   case 'sync': sync(cfg, process.argv.includes('--check')); break;
+  case 'doctor': process.exit(doctor(cfg)); break;
+  case 'pair': pairCmd(dir); break;
   default:
     console.log(`wrap v${VERSION}
   init [id]        scaffold a cycle
-  verify [dir]     schema + evidence minimums (exit 1 on error)
+  doctor           which capture tooling is available for your surfaces
+  verify [dir]     schema + surface evidence minimums (exit 1 on error)
+  pair [dir]       zip before/after captures into evidence, with image diffs
   render [dir]     → report.html, self-contained
   review [dir]     serve it, wait for verdicts → review.json
   resume [dir]     print verdicts as an agent instruction block

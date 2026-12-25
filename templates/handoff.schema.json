@@ -4,51 +4,192 @@
   "title": "wrap handoff",
   "description": "Agent-agnostic contract for an end-of-cycle handoff. Claude Code, Codex, and any other agent emit this identical shape; the renderer is shared.",
   "type": "object",
-  "required": ["wrapVersion", "cycle", "summary", "decisions"],
+  "required": [
+    "wrapVersion",
+    "cycle",
+    "summary",
+    "decisions"
+  ],
   "properties": {
-    "wrapVersion": { "const": "2.0.0" },
+    "wrapVersion": {
+      "const": "3.0.0"
+    },
     "cycle": {
       "type": "object",
-      "required": ["id", "title", "agent", "baseRef", "headRef"],
+      "required": [
+        "id",
+        "title",
+        "agent",
+        "baseRef",
+        "headRef"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
-        "title": { "type": "string", "maxLength": 80 },
-        "agent": { "type": "string", "description": "e.g. claude-code@2.1, codex-cli, gpt-5-codex" },
-        "baseRef": { "type": "string" },
-        "headRef": { "type": "string" },
-        "startedAt": { "type": "string", "format": "date-time" },
-        "finishedAt": { "type": "string", "format": "date-time" },
-        "previewUrl": { "type": ["string", "null"], "description": "staging/branch-preview URL if one exists" }
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "agent": {
+          "type": "string",
+          "description": "e.g. claude-code@2.1, codex-cli, gpt-5-codex"
+        },
+        "baseRef": {
+          "type": "string"
+        },
+        "headRef": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "previewUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "staging/branch-preview URL if one exists"
+        }
+      }
+    },
+    "surfaces": {
+      "type": "array",
+      "description": "The surfaces this cycle touched, echoed from wrap.config.json so a report is readable on its own.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "web",
+              "cli",
+              "tui",
+              "ios",
+              "android",
+              "macos",
+              "windows",
+              "linux-desktop",
+              "menubar",
+              "api",
+              "library"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skip": {
+            "type": "string",
+            "description": "Why this surface could not be captured in this environment."
+          }
+        }
       }
     },
     "summary": {
       "type": "object",
-      "required": ["headline", "narrative", "stats"],
+      "required": [
+        "headline",
+        "narrative",
+        "stats"
+      ],
       "properties": {
-        "headline": { "type": "string", "maxLength": 120 },
-        "narrative": { "type": "string", "description": "2-4 sentences. What changed and why it was asked for." },
+        "headline": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "narrative": {
+          "type": "string",
+          "description": "2-4 sentences. What changed and why it was asked for."
+        },
         "stats": {
           "type": "object",
           "properties": {
-            "filesChanged": { "type": ["integer", "null"] },
-            "insertions": { "type": ["integer", "null"] },
-            "deletions": { "type": ["integer", "null"] },
-            "testsAdded": { "type": ["integer", "null"] },
-            "testsPassing": { "type": ["string", "null"], "description": "e.g. '142/142'. null if not run." },
-            "buildStatus": { "enum": ["pass", "fail", "not-run", null] }
+            "filesChanged": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "insertions": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "deletions": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "testsAdded": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "testsPassing": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "e.g. '142/142'. null if not run."
+            },
+            "buildStatus": {
+              "enum": [
+                "pass",
+                "fail",
+                "not-run",
+                null
+              ]
+            }
           }
         },
         "files": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["path", "change"],
+            "required": [
+              "path",
+              "change"
+            ],
             "properties": {
-              "path": { "type": "string" },
-              "change": { "enum": ["added", "modified", "deleted", "renamed"] },
-              "insertions": { "type": "integer" },
-              "deletions": { "type": "integer" },
-              "note": { "type": "string", "description": "one line: why this file was touched" }
+              "path": {
+                "type": "string"
+              },
+              "change": {
+                "enum": [
+                  "added",
+                  "modified",
+                  "deleted",
+                  "renamed"
+                ]
+              },
+              "insertions": {
+                "type": "integer"
+              },
+              "deletions": {
+                "type": "integer"
+              },
+              "note": {
+                "type": "string",
+                "description": "one line: why this file was touched"
+              }
             }
           }
         }
@@ -60,30 +201,90 @@
       "description": "The why. One entry per choice a competent engineer could have made differently.",
       "items": {
         "type": "object",
-        "required": ["id", "title", "chose", "because", "confidence"],
+        "required": [
+          "id",
+          "title",
+          "chose",
+          "because",
+          "confidence"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "title": { "type": "string" },
-          "kind": { "enum": ["technical", "design", "product", "tradeoff"] },
-          "chose": { "type": "string" },
-          "because": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "technical",
+              "design",
+              "product",
+              "tradeoff"
+            ]
+          },
+          "chose": {
+            "type": "string"
+          },
+          "because": {
+            "type": "string"
+          },
           "alternatives": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["option", "rejectedBecause"],
+              "required": [
+                "option",
+                "rejectedBecause"
+              ],
               "properties": {
-                "option": { "type": "string" },
-                "rejectedBecause": { "type": "string" },
-                "viable": { "type": "boolean", "description": "true = reasonable person could pick this; surfaced prominently" }
+                "option": {
+                  "type": "string"
+                },
+                "rejectedBecause": {
+                  "type": "string"
+                },
+                "viable": {
+                  "type": "boolean",
+                  "description": "true = reasonable person could pick this; surfaced prominently"
+                }
               }
             }
           },
-          "selfCritique": { "type": "string", "description": "Strongest honest case against what was shipped." },
-          "confidence": { "enum": ["high", "medium", "low"] },
-          "reversibility": { "enum": ["trivial", "moderate", "hard", "one-way-door"] },
-          "blastRadius": { "type": "string", "description": "what breaks if this is wrong" },
-          "evidenceRefs": { "type": "array", "items": { "type": "string" }, "description": "evidence ids shown beside this decision" }
+          "selfCritique": {
+            "type": "string",
+            "description": "Strongest honest case against what was shipped."
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "reversibility": {
+            "enum": [
+              "trivial",
+              "moderate",
+              "hard",
+              "one-way-door"
+            ]
+          },
+          "blastRadius": {
+            "type": "string",
+            "description": "what breaks if this is wrong"
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "evidence ids shown beside this decision"
+          },
+          "surface": {
+            "type": "string",
+            "description": "id of the surface this decision affects; selects the evidence minimum verify applies."
+          }
         }
       }
     },
@@ -92,12 +293,25 @@
       "description": "Changes of mind during the cycle. High-signal; rendered prominently rather than hidden.",
       "items": {
         "type": "object",
-        "required": ["from", "to", "trigger"],
+        "required": [
+          "from",
+          "to",
+          "trigger"
+        ],
         "properties": {
-          "from": { "type": "string" },
-          "to": { "type": "string" },
-          "trigger": { "type": "string", "description": "what caused the reversal" },
-          "costOfNotCatching": { "type": "string" }
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string",
+            "description": "what caused the reversal"
+          },
+          "costOfNotCatching": {
+            "type": "string"
+          }
         }
       }
     },
@@ -105,26 +319,116 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "type"],
+        "required": [
+          "id",
+          "type"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "type": { "enum": ["screenshot-pair", "screenshot", "recording", "diagram", "code-diff", "api-pair", "metric"] },
-          "caption": { "type": "string" },
-          "why": { "type": "string", "description": "the design/technical reasoning rendered ADJACENT to this evidence" },
-          "before": { "type": "string", "description": "path or inline source" },
-          "after": { "type": "string" },
-          "src": { "type": "string" },
-          "format": { "enum": ["png", "jpg", "gif", "mp4", "webm", "mermaid", "svg"] },
-          "viewport": { "type": "string", "description": "e.g. 1440x900 @ light" },
-          "durationSeconds": { "type": "number" },
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "screenshot-pair",
+              "screenshot",
+              "recording",
+              "diagram",
+              "code-diff",
+              "api-pair",
+              "metric",
+              "terminal-pair",
+              "image-diff"
+            ]
+          },
+          "caption": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "description": "the design/technical reasoning rendered ADJACENT to this evidence"
+          },
+          "before": {
+            "type": "string",
+            "description": "path or inline source"
+          },
+          "after": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "png",
+              "jpg",
+              "gif",
+              "mp4",
+              "webm",
+              "mermaid",
+              "svg",
+              "txt",
+              "ansi"
+            ]
+          },
+          "viewport": {
+            "type": "string",
+            "description": "Deprecated in v3; use `matrix`. Still rendered when present."
+          },
+          "durationSeconds": {
+            "type": "number"
+          },
           "captions": {
             "type": "array",
-            "description": "step annotations for recordings — without these a recording is unreadable",
+            "description": "step annotations for recordings \u2014 without these a recording is unreadable",
             "items": {
               "type": "object",
-              "required": ["atSeconds", "text"],
-              "properties": { "atSeconds": { "type": "number" }, "text": { "type": "string" } }
+              "required": [
+                "atSeconds",
+                "text"
+              ],
+              "properties": {
+                "atSeconds": {
+                  "type": "number"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
             }
+          },
+          "surface": {
+            "type": "string",
+            "description": "id of the surface this shows, from surfaces[]. Drives which evidence minimum applies."
+          },
+          "matrix": {
+            "type": "string",
+            "description": "The capture condition, spelled as `wrap doctor` lists it \u2014 e.g. '1440x900 \u00b7 dark', 'iPhone 17 Pro \u00b7 iOS 26.0 \u00b7 dark', '100x32'. Replaces v2's `viewport`."
+          },
+          "diff": {
+            "type": "object",
+            "description": "Computed difference between before and after, for a screenshot or image pair.",
+            "properties": {
+              "src": {
+                "type": "string",
+                "description": "Diff image highlighting changed regions."
+              },
+              "changedPercent": {
+                "type": "number",
+                "description": "Share of pixels that differ, 0-100."
+              },
+              "threshold": {
+                "type": "number",
+                "description": "Matching threshold used, so the number is interpretable."
+              }
+            }
+          },
+          "ansi": {
+            "type": "boolean",
+            "description": "For terminal-pair: before/after contain ANSI escapes and should be rendered with colour."
+          },
+          "command": {
+            "type": "string",
+            "description": "For terminal-pair: the exact command whose output this is."
           }
         }
       }
@@ -134,51 +438,113 @@
       "description": "Things that should have been captured but weren't, with the reason. Honest > silent.",
       "items": {
         "type": "object",
-        "required": ["what", "why"],
-        "properties": { "what": { "type": "string" }, "why": { "type": "string" } }
+        "required": [
+          "what",
+          "why"
+        ],
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
       }
     },
     "risks": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["risk", "severity"],
+        "required": [
+          "risk",
+          "severity"
+        ],
         "properties": {
-          "risk": { "type": "string" },
-          "severity": { "enum": ["low", "medium", "high"] },
-          "mitigation": { "type": "string" },
-          "detectedBy": { "type": "string", "description": "what would catch this in prod" }
+          "risk": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "mitigation": {
+            "type": "string"
+          },
+          "detectedBy": {
+            "type": "string",
+            "description": "what would catch this in prod"
+          }
         }
       }
     },
     "notDone": {
       "type": "array",
       "description": "Explicitly out of scope or deferred. Prevents the human assuming coverage.",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "openQuestions": {
       "type": "array",
       "description": "grill-me rules: one at a time, each with a recommendation, never ask what the agent could resolve itself.",
       "items": {
         "type": "object",
-        "required": ["id", "question", "recommendation", "selfAnswered"],
+        "required": [
+          "id",
+          "question",
+          "recommendation",
+          "selfAnswered"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "question": { "type": "string" },
-          "recommendation": { "type": "string", "description": "the agent's recommended answer — the default the human can accept with one click" },
-          "reasoning": { "type": "string" },
-          "options": { "type": "array", "items": { "type": "string" } },
-          "selfAnswered": {
-            "type": "object",
-            "required": ["attempted"],
-            "description": "Proof the agent tried to resolve this itself before escalating.",
-            "properties": {
-              "attempted": { "type": "boolean" },
-              "sources": { "type": "array", "items": { "type": "string" }, "description": "files, commands, docs consulted" },
-              "whyEscalated": { "type": "string", "description": "why the codebase could not settle it" }
+          "id": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string",
+            "description": "the agent's recommended answer \u2014 the default the human can accept with one click"
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           },
-          "blocking": { "type": "boolean" }
+          "selfAnswered": {
+            "type": "object",
+            "required": [
+              "attempted"
+            ],
+            "description": "Proof the agent tried to resolve this itself before escalating.",
+            "properties": {
+              "attempted": {
+                "type": "boolean"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "files, commands, docs consulted"
+              },
+              "whyEscalated": {
+                "type": "string",
+                "description": "why the codebase could not settle it"
+              }
+            }
+          },
+          "blocking": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -187,8 +553,20 @@
       "description": "How the human can check this themselves in under a minute.",
       "items": {
         "type": "object",
-        "required": ["step"],
-        "properties": { "step": { "type": "string" }, "command": { "type": "string" }, "expect": { "type": "string" } }
+        "required": [
+          "step"
+        ],
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "expect": {
+            "type": "string"
+          }
+        }
       }
     }
   }

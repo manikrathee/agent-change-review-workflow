@@ -1,6 +1,6 @@
 {
   "name": "agent-change-review-workflow",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "End-of-cycle handoff skill for coding agents: the why beside the evidence, with approve/reject/modify on every item",
   "license": "MIT",
   "type": "module",
@@ -31,11 +31,16 @@
     "verify:example": "tsx scripts/wrap.ts verify examples/staging-branch-previews",
     "render:example": "tsx scripts/wrap.ts render examples/staging-branch-previews",
     "check:adapters": "tsx scripts/wrap.ts sync --check",
-    "test": "npm run typecheck && npm run verify:example && npm run check:adapters",
-    "typecheck": "tsc -p ."
+    "test": "npm run typecheck && npm run verify:example && npm run verify:compat && npm run check:adapters",
+    "typecheck": "tsc -p .",
+    "verify:compat": "tsx scripts/wrap.ts verify examples/_compat-v2"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
+    "@types/pngjs": "^6.0.5",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
+    "shellcheck": "^4.1.0",
     "tsx": "4.23.12",
     "typescript": "5.9.3"
   },

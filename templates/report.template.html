@@ -117,6 +117,15 @@ td.p{font-family:var(--mono);font-size:12.5px}
 .bar button.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .bar button:disabled{opacity:.4;cursor:not-allowed}
 .gap{font-size:13.5px;color:var(--muted);border-left:2px solid var(--warn);padding-left:11px;margin:8px 0}
+.ba3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:760px){.ba3{grid-template-columns:1fr}}
+.ba3 figure img{width:100%;border:1px solid var(--line);border-radius:7px;display:block;background:var(--panel)}
+pre.term{background:#141413;color:#ebe9e4;border-color:#2e2d2a;line-height:1.45;font-size:12px;
+  max-height:420px;overflow:auto}
+.cmd{font-family:var(--mono);font-size:12px;color:var(--muted);background:var(--chip);
+  border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin-bottom:8px}
+.chip.surf b{font-weight:600;text-transform:uppercase;font-size:10px;letter-spacing:.06em;opacity:.75}
+.chip.surf.skip{border-style:dashed;opacity:.7}
 .hide{display:none}
 </style>
 </head>
@@ -145,13 +154,48 @@ window.__WRAP__ = __HANDOFF__;
       <button class="v" data-v="reject" aria-pressed="false">Reject</button>
       <textarea class="note" placeholder="What should change?"></textarea></div>`;
 
+
+  // Minimal ANSI SGR -> HTML. A CLI's evidence is its real coloured output, and
+  // stripping the colour throws away half of what changed.
+  const ANSI_FG = {30:'#555',31:'#c0392b',32:'#1f6f5c',33:'#9a6a1b',34:'#2d6cb5',
+                   35:'#8e44ad',36:'#128f86',37:'#bbb',90:'#888',91:'#e05c4a',
+                   92:'#3fa98c',93:'#c99a3a',94:'#5b8fd4',95:'#a569bd',96:'#3aa8a0',97:'#fff'};
+  function ansiToHtml(txt){
+    let out='', open=0, st={};
+    const style=()=>{const p=[];if(st.fg)p.push('color:'+st.fg);if(st.b)p.push('font-weight:600');
+      if(st.d)p.push('opacity:.65');if(st.u)p.push('text-decoration:underline');return p.join(';');};
+    const parts = String(txt).split(/\x1b\[([0-9;]*)m/);
+    for(let i=0;i<parts.length;i++){
+      if(i%2===0){ if(parts[i]) out += esc(parts[i]); continue; }
+      const codes = parts[i].split(';').filter(Boolean).map(Number);
+      if(!codes.length) codes.push(0);
+      for(const c of codes){
+        if(c===0) st={}; else if(c===1) st.b=1; else if(c===2) st.d=1; else if(c===4) st.u=1;
+        else if(c===22){delete st.b;delete st.d;} else if(c===24) delete st.u;
+        else if(c===39) delete st.fg; else if(ANSI_FG[c]) st.fg=ANSI_FG[c];
+      }
+      while(open){ out+='</span>'; open--; }
+      const sty = style();
+      if(sty){ out+='<span style="'+sty+'">'; open++; }
+    }
+    while(open){ out+='</span>'; open--; }
+    return out;
+  }
+
   const media = (e) => {
-    if(e.type==='diagram') return `<div class="ba">
-      <figure><figcaption>Before</figcaption><div class="mer" data-mer="${esc(e.before)}"></div></figure>
-      <figure><figcaption>After</figcaption><div class="mer" data-mer="${esc(e.after)}"></div></figure></div>`;
+    if(e.type==='diagram'){
+      // Pre-rendered SVG when `wrap render` had mermaid-cli; otherwise the
+      // client-side fallback renders from source.
+      const half = (src, svg) => svg
+        ? `<div class="mer">${svg}</div>`
+        : `<div class="mer" data-mer="${esc(src)}"></div>`;
+      return `<div class="ba">
+      <figure><figcaption>Before</figcaption>${half(e.before, e.beforeSvg)}</figure>
+      <figure><figcaption>After</figcaption>${half(e.after, e.afterSvg)}</figure></div>`;
+    }
     if(e.type==='screenshot-pair') return `<div class="ba">
-      <figure><figcaption>Before${e.viewport?' · '+esc(e.viewport):''}</figcaption><img src="${esc(e.before)}" alt="before"></figure>
-      <figure><figcaption>After${e.viewport?' · '+esc(e.viewport):''}</figcaption><img src="${esc(e.after)}" alt="after"></figure></div>`;
+      <figure><figcaption>Before${(e.matrix||e.viewport)?' · '+esc(e.matrix||e.viewport):''}</figcaption><img src="${esc(e.before)}" alt="before"></figure>
+      <figure><figcaption>After${(e.matrix||e.viewport)?' · '+esc(e.matrix||e.viewport):''}</figcaption><img src="${esc(e.after)}" alt="after"></figure></div>`;
     if(e.type==='recording'){
       const tr = (e.captions||[]).map(c=>`<div><span>${c.atSeconds.toFixed(1)}s</span><span style="color:var(--ink);font-family:var(--sans);font-size:13.5px">${esc(c.text)}</span></div>`).join('');
       const body = /\.(mp4|webm)$/.test(e.src||'')
@@ -162,6 +206,20 @@ window.__WRAP__ = __HANDOFF__;
     if(e.type==='api-pair'||e.type==='code-diff') return `<div class="ba">
       <figure><figcaption>Before</figcaption><pre>${esc(e.before)}</pre></figure>
       <figure><figcaption>After</figcaption><pre>${esc(e.after)}</pre></figure></div>`;
+    if(e.type==='terminal-pair'){
+      const r = t => e.ansi ? ansiToHtml(t||'') : esc(t||'');
+      return (e.command?`<div class="cmd">$ ${esc(e.command)}</div>`:'') + `<div class="ba">
+        <figure><figcaption>Before</figcaption><pre class="term">${r(e.before)}</pre></figure>
+        <figure><figcaption>After</figcaption><pre class="term">${r(e.after)}</pre></figure></div>`;
+    }
+    if(e.type==='image-diff'){
+      const d = e.diff||{};
+      return `<div class="ba3">
+        <figure><figcaption>Before</figcaption><img src="${esc(e.before)}" alt="before"></figure>
+        <figure><figcaption>After</figcaption><img src="${esc(e.after)}" alt="after"></figure>
+        ${d.src?`<figure><figcaption>Changed${d.changedPercent!=null?` · ${d.changedPercent}%`:''}</figcaption><img src="${esc(d.src)}" alt="diff"></figure>`:''}
+      </div>`;
+    }
     if(e.src) return `<img src="${esc(e.src)}" style="width:100%;border:1px solid var(--line);border-radius:7px">`;
     return '';
   };
@@ -171,7 +229,7 @@ window.__WRAP__ = __HANDOFF__;
       <div class="split" style="margin-top:12px">
         <div>${media(e)}</div>
         <div>${e.why?`<div class="why"><span class="lbl">Why</span>${esc(e.why)}</div>`:''}
-        ${e.durationSeconds?`<div class="tags"><span class="tag">${e.durationSeconds}s</span>${e.format?`<span class="tag">${esc(e.format)}</span>`:''}</div>`:''}</div>
+        ${(e.matrix||e.durationSeconds)?`<div class="tags">${e.matrix?`<span class="tag">${esc(e.matrix)}</span>`:''}${e.durationSeconds?`<span class="tag">${e.durationSeconds}s</span>`:''}${e.format?`<span class="tag">${esc(e.format)}</span>`:''}</div>`:''}</div>
       </div>${vbar('ev:'+e.id)}</div>`;
 
   // ---- header
@@ -184,6 +242,7 @@ window.__WRAP__ = __HANDOFF__;
       <span class="chip">${esc(c.baseRef)} → <b>${esc(c.headRef)}</b></span>
       ${c.previewUrl?`<span class="chip">preview <b><a href="${esc(c.previewUrl)}" style="color:inherit">${esc(c.previewUrl.replace(/^https?:\/\//,''))}</a></b></span>`:''}
       ${c.finishedAt?`<span class="chip">${esc(new Date(c.finishedAt).toLocaleString())}</span>`:''}
+      ${(H.surfaces||[]).map(s=>`<span class="chip surf${s.skip?' skip':''}" title="${esc(s.skip||s.kind)}">${esc(s.label||s.id)} <b>${esc(s.kind)}</b>${s.skip?' · not captured':''}</span>`).join('')}
     </div></header>`;
 
   // ---- summary

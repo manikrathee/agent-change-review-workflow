@@ -1,5 +1,5 @@
 {
-  "wrapVersion": "2.0.0",
+  "wrapVersion": "3.0.0",
   "cycle": {
     "id": "staging-branch-previews",
     "title": "Branch preview deploys for manikrathee.com",
@@ -9,6 +9,23 @@
     "finishedAt": "2026-10-27T17:12:00-07:00",
     "previewUrl": "https://staging.manikrathee.com/feat-branch-previews/"
   },
+  "surfaces": [
+    {
+      "id": "pr",
+      "kind": "web",
+      "label": "Pull request page"
+    },
+    {
+      "id": "preview",
+      "kind": "web",
+      "label": "Branch preview site"
+    },
+    {
+      "id": "infra",
+      "kind": "library",
+      "label": "Deploy pipeline & Terraform"
+    }
+  ],
   "summary": {
     "headline": "Every pushed branch now deploys to an authed preview URL and posts it to the PR",
     "narrative": "Pushing any non-main branch builds the site with a branch-scoped base path, syncs it to a folder in a dedicated staging bucket, invalidates CloudFront, and comments the preview URL on the open PR. The whole staging distribution sits behind basic auth enforced at the edge. Closing the PR or deleting the branch removes the folder. This replaces the previous loop of pulling a branch and building locally to look at it.",
@@ -21,12 +38,48 @@
       "buildStatus": "pass"
     },
     "files": [
-      { "path": ".github/workflows/deploy-preview.yml", "change": "added", "insertions": 78, "deletions": 0, "note": "Build, sync, invalidate, comment. Skips main." },
-      { "path": ".github/workflows/cleanup-preview.yml", "change": "added", "insertions": 34, "deletions": 0, "note": "Fires on PR close and on branch delete — both, because neither alone covers every path." },
-      { "path": "infra/staging-auth.js", "change": "added", "insertions": 21, "deletions": 0, "note": "CloudFront Function. Viewer-request basic auth." },
-      { "path": "infra/staging.tf", "change": "added", "insertions": 118, "deletions": 0, "note": "Staging bucket, distribution, ACM cert, function association." },
-      { "path": "astro.config.mjs", "change": "modified", "insertions": 9, "deletions": 2, "note": "base now reads PREVIEW_BASE — the thing that breaks every asset if it is wrong." },
-      { "path": "scripts/verify-base-paths.test.ts", "change": "added", "insertions": 24, "deletions": 0, "note": "Asserts no root-absolute asset URLs survive a preview build." }
+      {
+        "path": ".github/workflows/deploy-preview.yml",
+        "change": "added",
+        "insertions": 78,
+        "deletions": 0,
+        "note": "Build, sync, invalidate, comment. Skips main."
+      },
+      {
+        "path": ".github/workflows/cleanup-preview.yml",
+        "change": "added",
+        "insertions": 34,
+        "deletions": 0,
+        "note": "Fires on PR close and on branch delete \u2014 both, because neither alone covers every path."
+      },
+      {
+        "path": "infra/staging-auth.js",
+        "change": "added",
+        "insertions": 21,
+        "deletions": 0,
+        "note": "CloudFront Function. Viewer-request basic auth."
+      },
+      {
+        "path": "infra/staging.tf",
+        "change": "added",
+        "insertions": 118,
+        "deletions": 0,
+        "note": "Staging bucket, distribution, ACM cert, function association."
+      },
+      {
+        "path": "astro.config.mjs",
+        "change": "modified",
+        "insertions": 9,
+        "deletions": 2,
+        "note": "base now reads PREVIEW_BASE \u2014 the thing that breaks every asset if it is wrong."
+      },
+      {
+        "path": "scripts/verify-base-paths.test.ts",
+        "change": "added",
+        "insertions": 24,
+        "deletions": 0,
+        "note": "Asserts no root-absolute asset URLs survive a preview build."
+      }
     ]
   },
   "reversals": [
@@ -45,31 +98,59 @@
       "chose": "A CloudFront Function on viewer-request, checking a basic-auth header before any S3 object is served.",
       "because": "Preview artifacts are plain static files. Anything baked in at build time is readable by whoever reaches the object, so the check has to happen per-request, in front of the bucket. Keeping it at the distribution also means rotating the credential never requires rebuilding the branches that are already live.",
       "alternatives": [
-        { "option": "AWS WAF IP allowlist on the distribution", "rejectedBecause": "Zero code, but ~$6/month for the WebACL plus rule — more than the function it replaces — and it breaks the moment the ISP rotates your IP or you open a preview from somewhere else.", "viable": true },
-        { "option": "Cloudflare Access in front of an S3 origin", "rejectedBecause": "Almost certainly the better long-term answer: free at this scale, GitHub OAuth instead of a browser basic-auth dialog, no Lambda and no WAF. Rejected only because it requires moving DNS to Cloudflare, which is a change to production's critical path and did not belong inside this cycle.", "viable": true },
-        { "option": "Signed cookies issued by a tiny auth API", "rejectedBecause": "Better UX than a basic-auth dialog and would allow time-limited sharing, but it adds an API Gateway, a Lambda, and a cookie-signing keypair to maintain for a single-user staging site.", "viable": false },
-        { "option": "Netlify or Vercel for staging only", "rejectedBecause": "Handles previews, auth, and cleanup natively and would have been the pragmatic answer — but it means a second build pipeline whose output can drift from the one that actually ships to prod.", "viable": true }
+        {
+          "option": "AWS WAF IP allowlist on the distribution",
+          "rejectedBecause": "Zero code, but ~$6/month for the WebACL plus rule \u2014 more than the function it replaces \u2014 and it breaks the moment the ISP rotates your IP or you open a preview from somewhere else.",
+          "viable": true
+        },
+        {
+          "option": "Cloudflare Access in front of an S3 origin",
+          "rejectedBecause": "Almost certainly the better long-term answer: free at this scale, GitHub OAuth instead of a browser basic-auth dialog, no Lambda and no WAF. Rejected only because it requires moving DNS to Cloudflare, which is a change to production's critical path and did not belong inside this cycle.",
+          "viable": true
+        },
+        {
+          "option": "Signed cookies issued by a tiny auth API",
+          "rejectedBecause": "Better UX than a basic-auth dialog and would allow time-limited sharing, but it adds an API Gateway, a Lambda, and a cookie-signing keypair to maintain for a single-user staging site.",
+          "viable": false
+        },
+        {
+          "option": "Netlify or Vercel for staging only",
+          "rejectedBecause": "Handles previews, auth, and cleanup natively and would have been the pragmatic answer \u2014 but it means a second build pipeline whose output can drift from the one that actually ships to prod.",
+          "viable": true
+        }
       ],
-      "selfCritique": "The strongest case against this: I built AWS infrastructure to solve a problem two vendors solve for free, and the Cloudflare Access route would have given a better sign-in experience with fewer moving parts. The honest reason I stayed in AWS is that prod already lives there and this cycle's brief was previews, not a DNS migration. That is a defensible scope boundary, not a technical argument — if you would rather move DNS, most of infra/staging.tf becomes deletable.",
+      "selfCritique": "The strongest case against this: I built AWS infrastructure to solve a problem two vendors solve for free, and the Cloudflare Access route would have given a better sign-in experience with fewer moving parts. The honest reason I stayed in AWS is that prod already lives there and this cycle's brief was previews, not a DNS migration. That is a defensible scope boundary, not a technical argument \u2014 if you would rather move DNS, most of infra/staging.tf becomes deletable.",
       "confidence": "medium",
       "reversibility": "moderate",
-      "blastRadius": "If the function is wrong or misassociated, the staging bucket is publicly readable at a guessable URL. The bucket has no OAI-free public access path, so the failure mode is a 403 loop rather than a leak — but verify before trusting it with anything unreleased.",
-      "evidenceRefs": ["arch"]
+      "blastRadius": "If the function is wrong or misassociated, the staging bucket is publicly readable at a guessable URL. The bucket has no OAI-free public access path, so the failure mode is a 403 loop rather than a leak \u2014 but verify before trusting it with anything unreleased.",
+      "evidenceRefs": [
+        "arch"
+      ],
+      "surface": "infra"
     },
     {
       "id": "folder-per-branch",
-      "title": "One bucket, folder per branch — not a distribution per branch",
+      "title": "One bucket, folder per branch \u2014 not a distribution per branch",
       "kind": "tradeoff",
       "chose": "s3://staging-manikrathee/<sanitized-branch>/ behind a single distribution, with the branch name sanitized to [a-zA-Z0-9-].",
       "because": "A distribution per branch means a CloudFront create and an ACM validation on every push, measured in tens of minutes. A folder sync is seconds, and a single distribution means one place where auth is configured and one cache to invalidate.",
       "alternatives": [
-        { "option": "Distribution + subdomain per branch", "rejectedBecause": "Prettier URLs, but wildcard certs plus per-branch DNS records plus a creation step on the critical path of every push.", "viable": false },
-        { "option": "Separate bucket per branch", "rejectedBecause": "Same latency problem without the URL benefit, and bucket names are globally unique so branch collisions become account-wide collisions.", "viable": false }
+        {
+          "option": "Distribution + subdomain per branch",
+          "rejectedBecause": "Prettier URLs, but wildcard certs plus per-branch DNS records plus a creation step on the critical path of every push.",
+          "viable": false
+        },
+        {
+          "option": "Separate bucket per branch",
+          "rejectedBecause": "Same latency problem without the URL benefit, and bucket names are globally unique so branch collisions become account-wide collisions.",
+          "viable": false
+        }
       ],
       "selfCritique": "Sanitizing to a flat folder name means feat/nav and feat-nav collide into the same path, and the second push silently overwrites the first. Low odds on a solo repo, silent and confusing when it happens. A short hash suffix would remove the ambiguity for roughly four lines.",
       "confidence": "high",
       "reversibility": "trivial",
-      "blastRadius": "Two branches whose names sanitize identically would overwrite each other's preview. No production impact."
+      "blastRadius": "Two branches whose names sanitize identically would overwrite each other's preview. No production impact.",
+      "surface": "infra"
     },
     {
       "id": "base-path",
@@ -78,14 +159,25 @@
       "chose": "PREVIEW_BASE=/<branch>/ passed to astro.config.mjs, plus a test asserting no root-absolute asset URL survives a preview build.",
       "because": "This is the failure that makes the whole feature look broken while every piece of infrastructure reports success: the page loads, every stylesheet and script 404s, because /style.css resolves against the distribution root instead of the branch folder. It fails silently in CI and loudly in the browser, so I made it a test rather than a note.",
       "alternatives": [
-        { "option": "Leave the base path alone and rewrite at the edge", "rejectedBecause": "The same function would then have to rewrite asset paths as well as check auth, which is exactly the complex-request-manipulation job I just argued CloudFront Functions should not be doing.", "viable": false },
-        { "option": "Document it and rely on noticing", "rejectedBecause": "I would notice. Four months from now, after an Astro upgrade changes how base is applied, I would not.", "viable": false }
+        {
+          "option": "Leave the base path alone and rewrite at the edge",
+          "rejectedBecause": "The same function would then have to rewrite asset paths as well as check auth, which is exactly the complex-request-manipulation job I just argued CloudFront Functions should not be doing.",
+          "viable": false
+        },
+        {
+          "option": "Document it and rely on noticing",
+          "rejectedBecause": "I would notice. Four months from now, after an Astro upgrade changes how base is applied, I would not.",
+          "viable": false
+        }
       ],
       "selfCritique": "The test only covers assets emitted by the build. Hardcoded root-absolute URLs inside MDX content or inline styles pass it and still break in a preview. It is a tripwire, not a guarantee.",
       "confidence": "high",
       "reversibility": "trivial",
-      "blastRadius": "Previews render unstyled. Production is untouched — the base override is keyed off the workflow env var and is absent on main.",
-      "evidenceRefs": ["base-diff"]
+      "blastRadius": "Previews render unstyled. Production is untouched \u2014 the base override is keyed off the workflow env var and is absent on main.",
+      "evidenceRefs": [
+        "base-diff"
+      ],
+      "surface": "preview"
     },
     {
       "id": "cleanup-both-triggers",
@@ -94,14 +186,25 @@
       "chose": "Two triggers in one workflow rather than picking the more likely one.",
       "because": "Neither covers everything. Branches get deleted without a PR ever existing; PRs get closed with the branch left in place. Picking one leaves orphaned folders accumulating in a bucket nobody looks at, which is both a storage cost and a set of stale authed URLs that still resolve.",
       "alternatives": [
-        { "option": "PR-close only", "rejectedBecause": "Misses every branch pushed for a quick look and deleted without a PR.", "viable": false },
-        { "option": "S3 lifecycle rule expiring objects after 30 days", "rejectedBecause": "Good belt-and-braces and worth adding, but 30 days of orphaned previews is 30 days of URLs that still work.", "viable": true }
+        {
+          "option": "PR-close only",
+          "rejectedBecause": "Misses every branch pushed for a quick look and deleted without a PR.",
+          "viable": false
+        },
+        {
+          "option": "S3 lifecycle rule expiring objects after 30 days",
+          "rejectedBecause": "Good belt-and-braces and worth adding, but 30 days of orphaned previews is 30 days of URLs that still work.",
+          "viable": true
+        }
       ],
       "selfCritique": "Both triggers can fire for the same branch, and the second run deletes an already-empty prefix. Harmless, but it shows up as a red X in the Actions tab, which trains you to ignore red Xs. It should exit 0 on an empty prefix.",
       "confidence": "medium",
       "reversibility": "trivial",
       "blastRadius": "A cleanup bug deletes the wrong prefix. The sanitizer constrains the path, and prod is a different bucket entirely, so the worst case is a live preview disappearing.",
-      "evidenceRefs": ["journey"]
+      "evidenceRefs": [
+        "journey"
+      ],
+      "surface": "infra"
     }
   ],
   "evidence": [
@@ -109,34 +212,49 @@
       "id": "arch",
       "type": "diagram",
       "caption": "Request path: before and after",
-      "why": "The only structural change is one node: a check between the distribution and the bucket. Everything downstream of it — bucket layout, origin config, cache behavior — is unchanged, which is why the auth decision is reversible without touching the deploy pipeline.",
+      "why": "The only structural change is one node: a check between the distribution and the bucket. Everything downstream of it \u2014 bucket layout, origin config, cache behavior \u2014 is unchanged, which is why the auth decision is reversible without touching the deploy pipeline.",
       "format": "mermaid",
       "before": "flowchart LR\n  push[git push branch] --> local[Pull branch locally]\n  local --> build[npm run build]\n  build --> look[Look at it on localhost]\n  viewer([Viewer]) --> cfp[CloudFront prod]\n  cfp --> s3p[(S3 prod bucket)]",
-      "after": "flowchart LR\n  push[git push branch] --> gha[GitHub Action]:::added\n  gha --> build[Build with base=/branch/]:::added\n  build --> s3[(S3 staging bucket)]:::added\n  gha --> pr[PR comment with URL]:::added\n  viewer([Viewer]) --> cf[CloudFront staging]:::added\n  cf --> fn[CloudFront Function: basic auth]:::added\n  fn --> s3\n  classDef added stroke-dasharray:4 3,stroke-width:2px;"
+      "after": "flowchart LR\n  push[git push branch] --> gha[GitHub Action]:::added\n  gha --> build[Build with base=/branch/]:::added\n  build --> s3[(S3 staging bucket)]:::added\n  gha --> pr[PR comment with URL]:::added\n  viewer([Viewer]) --> cf[CloudFront staging]:::added\n  cf --> fn[CloudFront Function: basic auth]:::added\n  fn --> s3\n  classDef added stroke-dasharray:4 3,stroke-width:2px;",
+      "surface": "infra"
     },
     {
       "id": "pr",
       "type": "screenshot-pair",
       "caption": "Pull request, before and after the change",
-      "viewport": "1440x900 @ light",
-      "why": "The point of the cycle is what happens in the PR, not what happens in AWS. Before, the checks pass and there is still nothing to look at — the reviewer has to pull and build to see anything, so in practice they merge on the diff alone. After, the preview is a check row and a comment, so looking at the change is the cheap path instead of the expensive one.",
+      "why": "The point of the cycle is what happens in the PR, not what happens in AWS. Before, the checks pass and there is still nothing to look at \u2014 the reviewer has to pull and build to see anything, so in practice they merge on the diff alone. After, the preview is a check row and a comment, so looking at the change is the cheap path instead of the expensive one.",
       "before": "media/pr-before.svg",
-      "after": "media/pr-after.svg"
+      "after": "media/pr-after.svg",
+      "surface": "pr",
+      "matrix": "1440x900 @ light"
     },
     {
       "id": "journey",
       "type": "recording",
       "caption": "Push to preview to cleanup, end to end",
-      "why": "Captured because the auth challenge is the step most likely to be wrong in a way that only shows up live: if the function is misassociated, the page simply loads without ever prompting, and nothing in CI reports a problem. Watch for the prompt appearing before any page content renders — that ordering is the assertion.",
+      "why": "Captured because the auth challenge is the step most likely to be wrong in a way that only shows up live: if the function is misassociated, the page simply loads without ever prompting, and nothing in CI reports a problem. Watch for the prompt appearing before any page content renders \u2014 that ordering is the assertion.",
       "src": "media/journey.svg",
       "format": "svg",
       "durationSeconds": 12,
       "captions": [
-        { "atSeconds": 0.5, "text": "Push to feat/new-nav. The deploy-preview workflow queues; main is excluded by branches-ignore." },
-        { "atSeconds": 3.2, "text": "Auth challenge fires at the edge, before any S3 object is served. This is the assertion — content must never render first." },
-        { "atSeconds": 6.4, "text": "Preview renders with assets resolving under /feat-new-nav/. If the base path were wrong, this frame would be unstyled." },
-        { "atSeconds": 9.3, "text": "URL posted to the PR, idempotent on re-push. On PR close, the cleanup workflow removes the folder." }
-      ]
+        {
+          "atSeconds": 0.5,
+          "text": "Push to feat/new-nav. The deploy-preview workflow queues; main is excluded by branches-ignore."
+        },
+        {
+          "atSeconds": 3.2,
+          "text": "Auth challenge fires at the edge, before any S3 object is served. This is the assertion \u2014 content must never render first."
+        },
+        {
+          "atSeconds": 6.4,
+          "text": "Preview renders with assets resolving under /feat-new-nav/. If the base path were wrong, this frame would be unstyled."
+        },
+        {
+          "atSeconds": 9.3,
+          "text": "URL posted to the PR, idempotent on re-push. On PR close, the cleanup workflow removes the folder."
+        }
+      ],
+      "surface": "preview"
     },
     {
       "id": "base-diff",
@@ -144,21 +262,43 @@
       "caption": "The base path override",
       "why": "Nine lines, and the single most likely cause of a preview that looks broken while every status check is green. Keyed off an env var the production build never sets, so main's output is byte-identical to before this cycle.",
       "before": "export default defineConfig({\n  site: 'https://manikrathee.com',\n  // base defaults to '/'\n});",
-      "after": "const preview = process.env.PREVIEW_BASE;\n\nexport default defineConfig({\n  site: preview\n    ? 'https://staging.manikrathee.com'\n    : 'https://manikrathee.com',\n  base: preview ?? '/',\n  build: { assetsPrefix: preview ?? undefined },\n});"
+      "after": "const preview = process.env.PREVIEW_BASE;\n\nexport default defineConfig({\n  site: preview\n    ? 'https://staging.manikrathee.com'\n    : 'https://manikrathee.com',\n  base: preview ?? '/',\n  build: { assetsPrefix: preview ?? undefined },\n});",
+      "surface": "infra"
     }
   ],
   "evidenceGaps": [
-    { "what": "Dark-theme screenshots of the preview page", "why": "wrap.config.json lists only the light theme for this repo. The site has no dark mode yet, so the pair would have been identical." },
-    { "what": "A real recording of the basic-auth browser dialog", "why": "The native credential prompt is chrome, not page content, so it does not appear in a page-level capture. The journey recording reconstructs the step; verify it by hand against the preview URL." }
+    {
+      "what": "Dark-theme screenshots of the preview page",
+      "why": "wrap.config.json lists only the light theme for this repo. The site has no dark mode yet, so the pair would have been identical."
+    },
+    {
+      "what": "A real recording of the basic-auth browser dialog",
+      "why": "The native credential prompt is chrome, not page content, so it does not appear in a page-level capture. The journey recording reconstructs the step; verify it by hand against the preview URL."
+    }
   ],
   "risks": [
-    { "risk": "The basic-auth credential is a single shared secret stored in the function source, so rotating it is a function deploy and there is no per-person revocation.", "severity": "medium", "mitigation": "Acceptable for a single-user staging site. If anyone else ever needs access, that is the moment to move to Cloudflare Access rather than adding a second credential.", "detectedBy": "Nothing automated. This is a judgment to revisit, not an alert." },
-    { "risk": "Preview builds run on every push to every branch, including ones nobody intends to review.", "severity": "low", "mitigation": "Within free-tier Actions minutes at current push volume. Add a draft-PR skip if that stops being true.", "detectedBy": "Actions usage page." },
-    { "risk": "ACM certificate for staging.manikrathee.com must live in us-east-1 and the DNS record is managed outside this repo.", "severity": "medium", "mitigation": "Terraform creates the cert and emits the validation record, but the record must be added wherever DNS lives. Until it is, every preview URL fails TLS.", "detectedBy": "First preview deploy returns a cert error rather than an auth prompt." }
+    {
+      "risk": "The basic-auth credential is a single shared secret stored in the function source, so rotating it is a function deploy and there is no per-person revocation.",
+      "severity": "medium",
+      "mitigation": "Acceptable for a single-user staging site. If anyone else ever needs access, that is the moment to move to Cloudflare Access rather than adding a second credential.",
+      "detectedBy": "Nothing automated. This is a judgment to revisit, not an alert."
+    },
+    {
+      "risk": "Preview builds run on every push to every branch, including ones nobody intends to review.",
+      "severity": "low",
+      "mitigation": "Within free-tier Actions minutes at current push volume. Add a draft-PR skip if that stops being true.",
+      "detectedBy": "Actions usage page."
+    },
+    {
+      "risk": "ACM certificate for staging.manikrathee.com must live in us-east-1 and the DNS record is managed outside this repo.",
+      "severity": "medium",
+      "mitigation": "Terraform creates the cert and emits the validation record, but the record must be added wherever DNS lives. Until it is, every preview URL fails TLS.",
+      "detectedBy": "First preview deploy returns a cert error rather than an auth prompt."
+    }
   ],
   "notDone": [
     "No persistent staging.manikrathee.com/main/ mirroring prod, so there is no way to compare a branch against what main currently looks like.",
-    "No commit status for the preview itself — the URL arrives as a comment, so a failed deploy shows up as a failed check with no preview row explaining it.",
+    "No commit status for the preview itself \u2014 the URL arrives as a comment, so a failed deploy shows up as a failed check with no preview row explaining it.",
     "No rollback on a partial sync. If aws s3 sync fails midway, the branch folder is left in a mixed state and the URL serves it.",
     "S3 lifecycle expiry not configured as a backstop behind the cleanup workflow."
   ],
@@ -167,11 +307,19 @@
       "id": "cloudflare",
       "question": "Move staging auth to Cloudflare Access, or keep the CloudFront Function?",
       "recommendation": "Keep the CloudFront Function for now; revisit the moment a second person needs preview access.",
-      "reasoning": "Cloudflare Access is the better answer on UX and maintenance — GitHub OAuth instead of a basic-auth dialog, free at this scale, and it deletes most of infra/staging.tf. But it requires moving DNS for a domain whose production site is already live, which is a bigger change than the one you asked for and puts prod's critical path inside a previews cycle. The function is working and reversible; the migration is a clean standalone cycle whenever you want it.",
-      "options": ["Keep CloudFront Function", "Migrate to Cloudflare Access now", "Migrate DNS first, auth later"],
+      "reasoning": "Cloudflare Access is the better answer on UX and maintenance \u2014 GitHub OAuth instead of a basic-auth dialog, free at this scale, and it deletes most of infra/staging.tf. But it requires moving DNS for a domain whose production site is already live, which is a bigger change than the one you asked for and puts prod's critical path inside a previews cycle. The function is working and reversible; the migration is a clean standalone cycle whenever you want it.",
+      "options": [
+        "Keep CloudFront Function",
+        "Migrate to Cloudflare Access now",
+        "Migrate DNS first, auth later"
+      ],
       "selfAnswered": {
         "attempted": true,
-        "sources": ["dig NS manikrathee.com", "infra/*.tf", "git log --oneline -- infra/"],
+        "sources": [
+          "dig NS manikrathee.com",
+          "infra/*.tf",
+          "git log --oneline -- infra/"
+        ],
         "whyEscalated": "DNS currently resolves through Route 53 and there is no Cloudflare resource anywhere in the repo, so there is no existing preference to follow. Whether prod DNS moves is a risk appetite call, not something the codebase can settle."
       },
       "blocking": false
@@ -179,12 +327,19 @@
     {
       "id": "branch-hash",
       "question": "Add a short hash suffix to preview folder names to remove sanitizer collisions?",
-      "recommendation": "Yes — append the first 6 of the branch SHA.",
+      "recommendation": "Yes \u2014 append the first 6 of the branch SHA.",
       "reasoning": "feat/nav and feat-nav currently sanitize to the same folder and silently overwrite each other. It is unlikely on a solo repo and very confusing the one time it happens, and the fix is about four lines in the sanitize step plus the same four in cleanup. The cost of the suffix is slightly uglier URLs.",
-      "options": ["Add SHA suffix", "Leave it — collision is unlikely", "Fail the build on collision instead"],
+      "options": [
+        "Add SHA suffix",
+        "Leave it \u2014 collision is unlikely",
+        "Fail the build on collision instead"
+      ],
       "selfAnswered": {
         "attempted": true,
-        "sources": ["git branch -a", ".github/workflows/deploy-preview.yml"],
+        "sources": [
+          "git branch -a",
+          ".github/workflows/deploy-preview.yml"
+        ],
         "whyEscalated": "No current branch names collide, so the repo cannot tell me whether you care. It is a URL aesthetics versus silent failure trade, which is yours."
       },
       "blocking": false
@@ -193,20 +348,43 @@
       "id": "main-mirror",
       "question": "Deploy a persistent /main/ preview to compare branches against?",
       "recommendation": "Yes, as a follow-up cycle rather than part of this one.",
-      "reasoning": "Without it, a before/after comparison means opening prod in another tab, where any unrelated content change since the branch diverged shows up as a false difference. It is roughly a dozen lines — drop the branches-ignore on main and skip the PR comment step — but it widens this cycle after you have already reviewed it.",
-      "options": ["Follow-up cycle", "Add it now", "Not needed — compare against prod"],
+      "reasoning": "Without it, a before/after comparison means opening prod in another tab, where any unrelated content change since the branch diverged shows up as a false difference. It is roughly a dozen lines \u2014 drop the branches-ignore on main and skip the PR comment step \u2014 but it widens this cycle after you have already reviewed it.",
+      "options": [
+        "Follow-up cycle",
+        "Add it now",
+        "Not needed \u2014 compare against prod"
+      ],
       "selfAnswered": {
         "attempted": true,
-        "sources": [".github/workflows/deploy-preview.yml", "README.md"],
+        "sources": [
+          ".github/workflows/deploy-preview.yml",
+          "README.md"
+        ],
         "whyEscalated": "The workflow deliberately excludes main and nothing documents whether that exclusion was about cost, safety, or neither. Adding a mirror is a scope question for you."
       },
       "blocking": false
     }
   ],
   "verification": [
-    { "step": "Open the preview URL in a private window and confirm the credential prompt appears before any content renders.", "command": "open -a Safari https://staging.manikrathee.com/feat-branch-previews/", "expect": "401 challenge first. Content rendering before the prompt means the function is not associated." },
-    { "step": "Confirm no asset escapes the branch folder.", "command": "npm run build:preview && npx tsx scripts/verify-base-paths.test.ts", "expect": "31/31 passing; zero root-absolute asset URLs in dist/." },
-    { "step": "Confirm the bucket is not reachable around the distribution.", "command": "curl -sI https://staging-manikrathee.s3.amazonaws.com/feat-branch-previews/index.html | head -1", "expect": "HTTP/1.1 403 Forbidden" },
-    { "step": "Close a test PR and confirm the folder is gone.", "command": "aws s3 ls s3://staging-manikrathee/", "expect": "No prefix for the closed branch." }
+    {
+      "step": "Open the preview URL in a private window and confirm the credential prompt appears before any content renders.",
+      "command": "open -a Safari https://staging.manikrathee.com/feat-branch-previews/",
+      "expect": "401 challenge first. Content rendering before the prompt means the function is not associated."
+    },
+    {
+      "step": "Confirm no asset escapes the branch folder.",
+      "command": "npm run build:preview && npx tsx scripts/verify-base-paths.test.ts",
+      "expect": "31/31 passing; zero root-absolute asset URLs in dist/."
+    },
+    {
+      "step": "Confirm the bucket is not reachable around the distribution.",
+      "command": "curl -sI https://staging-manikrathee.s3.amazonaws.com/feat-branch-previews/index.html | head -1",
+      "expect": "HTTP/1.1 403 Forbidden"
+    },
+    {
+      "step": "Close a test PR and confirm the folder is gone.",
+      "command": "aws s3 ls s3://staging-manikrathee/",
+      "expect": "No prefix for the closed branch."
+    }
   ]
 }

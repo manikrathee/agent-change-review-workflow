@@ -1,8 +1,8 @@
 ---
 name: wrap
-description: Run at the end of a cycle of changes, before handing work back to the human. Produces a reviewable handoff — the why behind each decision adjacent to its evidence (screenshots, before/after diffs, screen recordings, architecture diagrams) — and a UI where the human approves, rejects, or modifies each item. Use when a task is implementation-complete, when the user says "wrap", "wrap it up", "hand it off", "ready for review", or at the end of any multi-file change. Do NOT use mid-implementation.
+description: Run at the end of a cycle of changes, before handing work back to the human. Produces a reviewable handoff — the why behind each decision adjacent to its evidence (screenshots, before/after diffs, screen recordings, terminal output, architecture diagrams) — and a UI where the human approves, rejects, or modifies each item. Works across web, CLI, TUI, iOS, Android, macOS, Windows, Linux desktop, menu bar apps, and HTTP APIs. Use when a task is implementation-complete, when the user says "wrap", "wrap it up", "hand it off", "ready for review", or at the end of any multi-file change. Do NOT use mid-implementation.
 license: MIT
-version: 2.0.0
+version: 3.0.0
 ---
 
 # wrap
@@ -28,6 +28,70 @@ Everything an agent produces goes into one file:
 Rendering, review UI, and the write-back loop are handled by `scripts/wrap.ts`,
 which no agent needs to modify. This split is what keeps the skill portable:
 new agents only need to learn the schema, not the UI.
+
+## Surfaces
+
+A **surface** is something the project ships that a human can perceive: a web
+page, a CLI, an iOS screen, a menu bar item, an HTTP endpoint. Surfaces are
+declared once in `wrap.config.json` and decide three things — what evidence a
+change owes, what conditions to capture it under, and which tool captures it.
+
+```jsonc
+"surfaces": [
+  { "id": "app",  "kind": "web",     "target": "http://localhost:3000",
+    "matrix": { "viewports": [[1440,900],[390,844]], "themes": ["light","dark"] } },
+  { "id": "cli",  "kind": "cli",     "target": "mytool",
+    "commands": ["--help", "build --dry-run"] },
+  { "id": "ios",  "kind": "ios",     "target": "com.example.app",
+    "matrix": { "devices": ["iPhone 17 Pro"], "appearances": ["light","dark"] } },
+  { "id": "tray", "kind": "menubar", "bundleId": "com.example.app" },
+  { "id": "core", "kind": "library" }
+]
+```
+
+The kinds, and what each owes:
+
+| kind | evidence it owes |
+|---|---|
+| `web` | before/after screenshot pair at every viewport x theme |
+| `cli` | before/after capture of real stdout for each declared command |
+| `tui` | a captioned recording — a single frame misses the interaction |
+| `ios`, `android` | before/after pair per device x appearance |
+| `macos`, `windows`, `linux-desktop` | before/after capture of the affected window |
+| `menubar` | the status item **and** its open panel — the icon alone hides most of the change |
+| `api` | before/after request+response pair per changed endpoint |
+| `library` | the diff plus test output; a diagram only if the shape changed |
+
+`library` is how a project opts out of screenshots honestly. Declaring it tells
+wrap that no visual evidence exists to capture, instead of leaving it to nag.
+
+Two notes that matter more than they look:
+
+- **A surface is not a platform.** A menu bar item and the app's main window are
+  two surfaces of one macOS app, because they are captured differently and a
+  change to one is not visible in the other.
+- **`kind` drives everything else.** Adding a platform means one entry in
+  `KINDS` in `scripts/surfaces.ts` plus its adapter. The CLI, the schema and the
+  renderer do not change. That is what keeps this maintainable as the list grows.
+
+Configs written for wrap v2 had `evidence.viewports` and `evidence.themes` and
+no surfaces. Those still load: they are migrated to a single `web` surface, so
+nothing breaks on upgrade.
+
+## Know what you can capture, before you start
+
+```bash
+npx tsx scripts/wrap.ts doctor
+```
+
+Prints each declared surface, the capture conditions its matrix expands to, the
+evidence it owes, and whether the tooling is actually present — distinguishing
+*wrong platform* (`simctl` on Linux will never work) from *not installed* (with
+the install command). Run it at the START of a cycle. The failure this prevents
+is discovering after the work is done that the evidence cannot be produced.
+
+A surface that genuinely cannot be reached in this environment gets
+`"skip": "<reason>"`, which silences it and records the reason in the report.
 
 ## Run order
 
@@ -81,37 +145,58 @@ nobody will read carefully next time.
 
 ### 3. Capture evidence
 
-Every claim that can be shown should be shown, adjacent to its reasoning.
-See `reference/capture.md` for the per-agent tool matrix — it covers Claude
-Code (Chrome MCP / built-in browser / Playwright), Codex (Playwright or
-`--screenshot` hooks), and the headless fallback.
+Every claim that can be shown should be shown, adjacent to its reasoning. Which
+tool does the showing depends on the surface; `reference/capture.md` has the
+per-platform commands and `adapters/capture/` has runnable scripts.
 
-Minimums by change type, enforced by `wrap verify`:
+The protocol is the same for every surface: **capture both halves in one run.**
 
-| change type | required evidence |
-|---|---|
-| visual / UI | before + after screenshot at each configured viewport |
-| interaction / flow | recording, 3–20s, annotated with step captions |
-| architecture / data flow | mermaid diagram, before + after |
-| API / contract | request/response pair, before + after |
-| internal refactor | diagram only if the shape changed; otherwise none |
+```bash
+# 1. before — from the base commit
+git stash push --include-untracked
+git checkout "$BASE_REF" --quiet
+<build>  && npx tsx adapters/capture/web.ts --surface app --label before --cycle <id>
+git checkout - --quiet && git stash pop
 
-Rules that make evidence trustworthy:
+# 2. after — from HEAD
+<build>  && npx tsx adapters/capture/web.ts --surface app --label after  --cycle <id>
+
+# 3. zip them into evidence, with an image diff per pair
+npx tsx scripts/wrap.ts pair .wrap/<id>
+```
+
+`pair` matches halves on (surface, matrix, command), computes a pixel diff for
+image pairs, and merges the result into `handoff.json`. It reports any half
+with no counterpart rather than quietly emitting a one-sided pair. It preserves
+a `why` you already wrote and overwrites only the mechanical fields, so
+re-capturing after a fix does not destroy your reasoning.
+
+Rules that make evidence trustworthy, whatever the platform:
 - Before-shots come from the **base commit**, captured in the same run as the
   after-shots. Never reuse a stale screenshot from earlier in the session.
-- Identical viewport, seed data, theme, and locale across the pair. A diff
-  caused by different fixture data is worse than no diff.
-- Mask timestamps, avatars, and anything non-deterministic (`capture.mask`).
+- Hold everything constant across the pair except the change: capture
+  condition, seed data, locale, timezone, appearance. A diff caused by
+  different fixture data is worse than no diff.
+- **Pin the clock.** Every platform has a different way and all of them matter:
+  `mask` selectors on web, `simctl status_bar override --time 09:41` on iOS,
+  SystemUI demo mode on Android, output normalisation for a CLI. Skip it and
+  every pair reports a change in the status bar.
 - Recordings get a caption track. A silent 12-second video of clicking around
   tells the human nothing about what to watch for.
+- A pair that comes back **0% changed** is a finding, not a dud: the change did
+  not reach that condition. Say so rather than dropping the pair.
 
 ### 4. Render and hand off
 
 ```bash
-npx tsx scripts/wrap.ts verify .wrap/<cycle-id>   # schema + evidence minimums
+npx tsx scripts/wrap.ts verify .wrap/<cycle-id>   # schema + per-surface minimums
 npx tsx scripts/wrap.ts render .wrap/<cycle-id>   # → report.html, self-contained
 npx tsx scripts/wrap.ts review .wrap/<cycle-id>   # serves it, waits for decisions
 ```
+
+`render` pre-renders mermaid to inline SVG when `mmdc` is available, so the
+report needs no network at view time; media is inlined up to a budget and left
+external past it rather than producing a page too large to open.
 
 Then stop. Say one sentence about what is waiting and where. Do not summarize
 the report in chat — the report is the summary, and restating it means the
@@ -196,6 +281,8 @@ need to know the others exist.
 ## Reference
 
 - `reference/rationale.md` — writing decisions, self-critique, open questions
-- `reference/capture.md` — per-agent screenshot/recording tooling
+- `reference/capture.md` — per-platform capture commands and gotchas
 - `reference/diagrams.md` — mermaid conventions for before/after architecture
+- `scripts/surfaces.ts` — the surface registry: kinds, evidence rules, tool probes
+- `adapters/capture/` — runnable capture scripts per platform
 - `templates/handoff.schema.json` — the full contract

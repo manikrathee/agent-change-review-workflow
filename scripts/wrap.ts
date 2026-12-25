@@ -61,6 +61,9 @@ function deepMerge<T>(a: T, b: any): T {
 
 interface Issue { level: 'error' | 'warn'; path: string; msg: string }
 
+/** Evidence types whose before/after/src are paths on disk rather than inline content. */
+const PATH_TYPES = new Set(['screenshot-pair', 'screenshot', 'recording', 'image-diff']);
+
 function verify(dir: string, cfg: Config): Issue[] {
   const h = JSON.parse(readFileSync(join(dir, 'handoff.json'), 'utf8'));
   const out: Issue[] = [];
@@ -161,11 +164,15 @@ function verify(dir: string, cfg: Config): Issue[] {
 
   ev.forEach((e: any, i: number) => {
     if (!e.why) warn(`evidence[${i}].why`, 'evidence without reasoning beside it is just a picture');
-    for (const f of ['before', 'after', 'src'] as const) {
-      const v = e[f];
-      if (v && e.type !== 'diagram' && e.type !== 'api-pair' && e.type !== 'code-diff'
-          && !/^(https?:|data:)/.test(v) && !existsSync(join(dir, v)))
-        err(`evidence[${i}].${f}`, `missing file: ${v}`);
+    // Allowlist, not a blocklist: these types carry file paths; every other
+    // type carries inline content. A blocklist meant each newly added inline
+    // type (terminal-pair was the first) got its text stat()ed as a filename.
+    if (PATH_TYPES.has(e.type)) {
+      for (const f of ['before', 'after', 'src'] as const) {
+        const v = e[f];
+        if (v && !/^(https?:|data:)/.test(v) && !existsSync(join(dir, v)))
+          err(`evidence[${i}].${f}`, `missing file: ${v}`);
+      }
     }
   });
 
@@ -260,7 +267,16 @@ function render(dir: string): string {
   if (external.length)
     console.log(`  ! ${external.length} file(s) over the inline budget, left external — keep media/ beside report.html`);
 
+  // Two-to-four plain sentences about the page, for search and link previews.
+  const search = [
+    `An end-of-cycle change review for ${h.cycle.title}.`,
+    (h.summary?.narrative ?? '').split(/(?<=\.)\s/).slice(0, 2).join(' '),
+    `It shows the reasoning behind each decision beside its evidence — screenshots, terminal output, before/after diagrams — with approve, reject or modify on every item.`,
+    `Produced by the wrap skill; also called a handoff, change report or review report.`,
+  ].join(' ').replace(/\s+/g, ' ').slice(0, 590);
+
   let html = tpl
+    .replace('__SEARCH__', search.replace(/[<>"]/g, ''))
     .replace('__TITLE__', `${h.cycle.title} · wrap`)
     .replace('__HANDOFF__', JSON.stringify(data).replace(/</g, '\\u003c'));
 
@@ -418,7 +434,10 @@ function pairCmd(dir: string) {
           ? `  resized ${e.diff.sizeChanged.before} → ${e.diff.sizeChanged.after}, ${e.diff.changedPercent}% of the overlap changed`
           : `  ${e.diff.changedPercent}% changed`)
       : '';
-    console.log(`  paired  ${e.surface ?? '?'}  ${e.matrix ?? e.command ?? e.caption ?? ''}${pct}`);
+    // Show the command too: two captures of one CLI share a matrix, and
+    // printing only the matrix made them look like duplicate lines.
+    const what = [e.command, e.caption, e.matrix].filter(Boolean).join('  ');
+    console.log(`  paired  ${e.surface ?? '?'}  ${what}${pct}`);
     if (e.diff?.note) console.log(`          ${e.diff.note}`);
   }
   // An unmatched half is a silently broken pair: the report would show one side

@@ -114,26 +114,129 @@ Linux CI, and `wrap doctor` says so before you start.
 adapters/capture/ios.sh before "iPhone 17 Pro" dark .wrap/<id>/media com.example.app
 ```
 
-The determinism step that matters most:
+> **Apple publishes no man page or reference docs for `simctl`.** `xcrun simctl
+> help <sub>` is the only authoritative source and it changes between Xcode
+> versions, so a skill that hardcodes flags will rot. Everything below is
+> documented-as-of-Xcode-26 and **has not been executed on real hardware** by
+> the people who wrote this file. Run `adapters/capture/ios.sh --probe` on your
+> Mac to dump the live flag lists; it takes two minutes and converts the
+> UNVERIFIED items below into fact.
+
+### Xcode 27 removed Simulator.app
+
+It is replaced by **Device Hub**. Anything doing `open -a Simulator` is broken
+on Xcode 27; use `open "devices://device/open?id=<udid>"`. `simctl` itself is
+unaffected and remains fully functional.
+
+### The determinism steps that matter most
 
 ```bash
+# boot returns BEFORE the device is usable — a screenshot straight after it can
+# be a black or still-loading frame.
+xcrun simctl bootstatus "$UDID" -b
+
+# AFTER boot: status_bar only applies to a running device.
 xcrun simctl status_bar "$UDID" override \
-  --time "09:41" --batteryState charged --batteryLevel 100 \
-  --dataNetwork wifi --wifiMode active --wifiBars 3
+  --time "9:41" \
+  --dataNetwork wifi --wifiMode active --wifiBars 3 \
+  --cellularMode active --cellularBars 4 \
+  --batteryState charged --batteryLevel 100
+
 xcrun simctl ui "$UDID" appearance dark
 ```
 
 Without the status-bar override the clock differs between halves and every
-single pair reports a change in the status bar. `09:41` is the conventional
-choice.
+single pair reports a change. `9:41` is the conventional choice. Flags are
+**camelCase and case-sensitive** — `--wifibars` fails silently.
 
-Getting to a specific screen: `simctl launch` with launch arguments, or
-`simctl openurl` for a deep link. For anything deeper, an XCUITest target that
-emits attachments is the honest answer — scripting a flow from the shell alone
-does not survive layout changes.
+Resolve the UDID by name every run. `booted` is ambiguous the moment a matrix
+has more than one device up.
 
-Recording is `xcrun simctl io <udid> recordVideo --codec h264 out.mp4`, stopped
-with SIGINT; it is less reliable than stills and tends to fail on CI runners.
+### Screenshots
+
+```bash
+xcrun simctl io "$UDID" screenshot --type=png --mask=black out.png
+```
+
+`--mask=black` for a review report: `alpha` leaves transparent corners that
+read as rendering artifacts against a dark report background, and `ignored`
+gives square corners that do not match the device.
+
+### Recordings — stopping one correctly is the whole problem
+
+`adapters/capture/ios-record.sh`. `recordVideo` runs until interrupted and has
+no `stop` subcommand:
+
+```bash
+xcrun simctl io "$UDID" recordVideo --codec=h264 --mask=black --force out.mov &
+REC_PID=$!
+# ... drive the app ...
+kill -INT "$REC_PID"      # SIGINT, same as Ctrl-C
+wait "$REC_PID" || true    # MUST wait: the moov atom is written during shutdown
+```
+
+**`kill -INT` then `wait` is mandatory.** SIGTERM, SIGKILL, or `killall`
+without a signal leave the container unfinalised and the file unplayable —
+which looks exactly like a successful capture until someone tries to play it.
+Always check the artifact is non-empty afterwards.
+
+`--codec=h264` over the `hevc` default: hevc is likelier to fail to decode in
+whatever renders the report.
+
+### Reset between halves
+
+```bash
+xcrun simctl shutdown "$UDID" || true
+xcrun simctl erase "$UDID"       # WRAP_ERASE=1 in the adapter
+```
+
+Without it the "after" run inherits the "before" run's onboarding flag,
+keychain entries, caches and UserDefaults, and the pair diverges for reasons
+unrelated to the diff. Also pre-grant privacy permissions
+(`simctl privacy <udid> grant <service> <bundle-id>`, `WRAP_GRANT` in the
+adapter) — a dialog that fires in one half only lands on one screenshot.
+
+Use a **separate `-derivedDataPath` per half** so neither build is served stale
+from the other's cache. Unlike the web path, an iOS app must be fully rebuilt
+for the before half; there is no URL to re-point.
+
+### Driving the app to a screen
+
+In order of how little project surgery they need: `simctl openurl` for a deep
+link; `simctl launch --terminate-running-process` with launch arguments (and
+`SIMCTL_CHILD_*` for environment); then XCUITest with `XCTAttachment`, which
+needs a test target and scheme. Maestro is a credible scripted-flow option that
+needs no project surgery, though its `launchApp` does not take launch
+arguments — drive with `simctl launch` and use Maestro only for taps.
+
+**Do not set appearance from inside a UI test.** `XCUIDevice.shared.appearance`
+is silently ignored under `xcodebuild test` on Xcode/iOS 26.2 — the app launches
+in light mode with no error. Set it with `simctl ui` from the shell.
+
+### UNVERIFIED — probe, do not assume
+
+- `simctl ui <udid> content_size <value>` — the accepted Dynamic Type value
+  strings are not documented anywhere current. The adapter treats a rejection
+  as "this axis is unavailable on this toolchain" and records a gap rather than
+  failing. `increase_contrast` is likewise unconfirmed.
+- `simctl status_bar <udid> clear` — the help string says "Set or clear", so
+  `clear` is near-certain, but no source shows it invoked.
+- **Locale and timezone have no simctl control.** The simulator follows the host
+  Mac, which means **UTC on CI and the developer's zone locally** — so a
+  before/after pair split across machines is non-comparable on any screen
+  showing a date. Capture both halves on one machine, or pin locale in the
+  app's own test fixtures and declare it in the handoff.
+- `recordVideo` reliability on CI, and video file sizes. Measure before
+  asserting; treat video as best-effort and fall back to a frame sequence.
+
+### Impossible
+
+**Physical-device screenshots from the CLI.** `devicectl` has no screenshot
+subcommand — it exposes only a `screenViewingURL` and display geometry. Apple
+routes physical-device capture through the Device Hub GUI, and notes that such
+captures appear in the device's recent activity. For an automated agent:
+**simulator only.** App Store and TestFlight builds also cannot be installed on
+a simulator, so a shipped build is not capturable this way.
 
 ## Android
 
@@ -241,7 +344,7 @@ run complain.
 | cli / tui | yes — VHS and `script` both work headless |
 | api | yes |
 | android | yes, with KVM (`reactivecircus/android-emulator-runner`) |
-| ios | macOS runners only; stills work, recording is flaky |
+| ios | macOS runners only. **`macos-latest` is Xcode 26, not 27** — the `xcode-27` label is a separate, arm64-only image. Pin the Xcode explicitly; the runner default moves without notice. Pre-install simulator runtimes or skip those matrix cells: an uninstalled runtime is a 5 GB download per job. Recording on CI is unverified — treat as best-effort. |
 | macos / menubar | **no** — needs a logged-in GUI session and Screen Recording permission |
 | windows | Windows runners, with a desktop session |
 | linux-desktop | only under Xvfb |

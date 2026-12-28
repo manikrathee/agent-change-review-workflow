@@ -125,7 +125,7 @@ export const KINDS: Record<SurfaceKind, KindSpec> = {
       { check: 'xcrun simctl help', purpose: 'simulator screenshots, recordings and status-bar overrides', install: 'Install Xcode', onlyOn: ['darwin'] },
     ],
     adapter: 'adapters/capture/ios.sh',
-    notes: 'Requires macOS with Xcode. Nothing here works from Linux CI.',
+    notes: 'macOS with Xcode only; nothing here works from Linux CI. Apple publishes no simctl reference docs, so flags can change between Xcode versions — run `adapters/capture/ios.sh --probe` if a capture misbehaves. The textSizes axis may be unavailable: simctl content_size values are undocumented and the adapter degrades to default rather than failing.',
   },
 
   android: {

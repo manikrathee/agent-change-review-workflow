@@ -277,32 +277,76 @@ or the binary gets mangled by line-ending translation).
 adapters/capture/macos.sh before com.example.app window .wrap/<id>/media dark
 ```
 
-- `screencapture -x -o -l <window-id>` captures one window without its shadow.
-  `-x` silences the shutter sound.
-- Fix the window geometry first via AppleScript, or the pair differs in size
-  and the whole diff is noise.
-- **Screen Recording permission cannot be granted from a script.** Without it
-  `screencapture` returns a picture of the desktop instead of the window, which
-  looks like a successful capture. The adapter probes for this first and fails
-  loudly rather than producing a convincing wrong answer.
+### Screen Recording permission — the silent-failure trap
 
-## Menu bar / status item
+**Without permission, `screencapture` does not fail.** It exits 0 and writes a
+PNG of the desktop wallpaper with every window missing. Apple's own forum
+thread on the macOS 26.1 behaviour states it plainly: before granting, "screenshots
+show only the desktop background"; after granting, they "capture the full display."
 
-The hardest surface, and the one most likely to be captured wrongly.
+A capture that looks entirely successful and contains none of the app is the
+worst failure this tool can have, so the adapter preflights
+`CGPreflightScreenCaptureAccess()` (via `swift -e`) and **refuses** rather than
+producing a convincing wrong answer. Checking `screencapture`'s exit status —
+which an earlier version of this adapter did — tells you nothing.
 
-An open `NSMenu` or popover is an overlay window that window-targeted capture
-usually misses entirely — you get the app's main window, or nothing. Region
-capture of a computed rect is the reliable path:
+Two related traps:
+
+- On **macOS 26.1+** a plain, non-bundled executable may never appear in
+  System Settings → Privacy & Security → Screen & System Audio Recording, even
+  though it works once granted. Grant the enclosing app bundle (Terminal, iTerm,
+  the agent's own bundle) instead.
+- Reset with `sudo tccutil reset ScreenCapture`.
+
+### Window capture
+
+- `screencapture -x -o -l <window-id>` — one window, no shadow, silent shutter.
+- Fix the window geometry via AppleScript first, or the pair differs in size and
+  the whole diff is noise.
+- Window ids come from `AXWindowNumber` via System Events, or from
+  `CGWindowListCopyWindowInfo` for anything System Events cannot see.
+
+### Menu bar / status item — the hardest surface
+
+Region capture, deliberately. Window-targeted capture fails here for two
+independent reasons:
+
+1. On **macOS 26 the status-item and menu windows are not listed under the
+   owning app's process**, so searching for them by process finds nothing.
+2. An anchored panel is **a separate window** from the one you would target, so
+   a window capture silently omits the thing you wanted — as one project's fix
+   put it, "a capture took the window alone, so an open menu or popover that a
+   test finds was missing from its picture."
 
 ```bash
 screencapture -x -R "$((SCREEN_W - 520)),0,520,420" out.png
 ```
 
-Two shots are owed, not one: the **status item** in its normal state, and the
-**open panel**. A change to the panel is invisible in a shot of the icon, and
+Status items sit at `NSStatusWindowLevel` (25), above the menu bar itself (24).
+
+**Two shots are owed, not one:** the status item in its normal state, and the
+open panel. A change to the panel is invisible in a shot of the icon, and
 reviewers routinely approve the first thinking they have seen the second.
 
 Mask the menu bar clock — it is in frame by definition.
+
+**If you need the popover specifically**, it *is* its own window and *can* be
+captured with `-l <id>` — but it has no title, so it must be found **by size**,
+not by title. The adapter's `popover` mode does this via pyobjc and falls back
+to region capture when unavailable.
+
+### CI: no
+
+Not "awkward" — effectively impossible. The permission cannot be granted
+non-interactively ("my builds run in GitHub Actions VMs, so I can't manually
+grant these permissions, and they block the tests"), the prompt itself blocks
+UI tests on macOS 15+, and over VNC to a headless Mac the images "show the
+window contents as white or black only... The same problem appears when using
+native tools for creating desktop screenshots, like `screencapture`." Runner
+images have also shipped periods where screen recordings came out solid green.
+
+Capture macOS surfaces on a real desktop, or mark the surface `skip` with that
+reason.
 
 ## Windows
 
@@ -345,7 +389,7 @@ run complain.
 | api | yes |
 | android | yes, with KVM (`reactivecircus/android-emulator-runner`) |
 | ios | macOS runners only. **`macos-latest` is Xcode 26, not 27** — the `xcode-27` label is a separate, arm64-only image. Pin the Xcode explicitly; the runner default moves without notice. Pre-install simulator runtimes or skip those matrix cells: an uninstalled runtime is a 5 GB download per job. Recording on CI is unverified — treat as best-effort. |
-| macos / menubar | **no** — needs a logged-in GUI session and Screen Recording permission |
+| macos / menubar | **no** — the permission cannot be granted non-interactively, the prompt blocks UI tests on macOS 15+, and headless/VNC capture renders windows as blank white or black |
 | windows | Windows runners, with a desktop session |
 | linux-desktop | only under Xvfb |
 

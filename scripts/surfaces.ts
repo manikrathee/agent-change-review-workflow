@@ -151,7 +151,7 @@ export const KINDS: Record<SurfaceKind, KindSpec> = {
       { check: 'command -v osascript', purpose: 'placing and sizing the window so a pair is comparable', onlyOn: ['darwin'] },
     ],
     adapter: 'adapters/capture/macos.sh',
-    notes: 'Needs a logged-in GUI session and Screen Recording permission. Neither exists on a CI runner.',
+    notes: 'Needs a logged-in GUI session and Screen Recording permission, neither of which exists on a CI runner. Without permission screencapture still exits 0 and writes a picture of the desktop wallpaper with every window missing, so the adapter preflights CGPreflightScreenCaptureAccess and refuses rather than capturing.',
   },
 
   menubar: {
@@ -165,7 +165,7 @@ export const KINDS: Record<SurfaceKind, KindSpec> = {
       { check: 'command -v screencapture', purpose: 'region capture of the menu bar strip', onlyOn: ['darwin'] },
     ],
     adapter: 'adapters/capture/macos.sh',
-    notes: 'The hardest surface to capture. An open NSMenu or popover is an overlay window that window-targeted capture usually misses; region capture of a computed rect is the reliable path.',
+    notes: 'The hardest surface to capture. On macOS 26 the status-item and menu windows are not listed under the owning app process, so finding them by process fails; and an anchored panel is a separate window from the one you would target, so a window capture silently omits it. Region capture of a computed rect is the reliable path. Two shots are owed: the status item and its open panel.',
   },
 
   windows: {

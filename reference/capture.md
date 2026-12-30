@@ -350,9 +350,38 @@ reason.
 
 ## Windows
 
-`adapters/capture/windows.ps1`, via .NET `CopyFromScreen`. Capture at a fixed
-DPI awareness setting; a pair taken at different DPI scales diffs as entirely
-changed.
+`adapters/capture/windows.ps1`.
+
+```powershell
+pwsh adapters/capture/windows.ps1 -Label before -Process MyApp -OutDir .wrap/<id>/media
+```
+
+> **UNEXECUTED.** Written against documented Win32/.NET behaviour and reviewed,
+> never run — there is no Windows in the authoring environment. Treat the first
+> run as a debugging session.
+
+Three things that are easy to get wrong:
+
+- **Set DPI awareness first.** Before anything measures or captures, call
+  `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` (falling back through
+  `SetProcessDpiAwareness` and `SetProcessDPIAware` on older Windows). Without
+  it Windows lies to the process about coordinates on a scaled display, so the
+  capture comes back cropped or scaled — and a pair taken at two different
+  scale factors diffs as entirely changed.
+- **Pass `PW_RENDERFULLCONTENT` (0x2) to `PrintWindow`.** WPF, UWP and WinUI
+  windows are composited rather than GDI-drawn, and without that flag
+  `PrintWindow` returns a blank or half-drawn client area. It is ignored on
+  older windows, so pass it unconditionally.
+- **An interactive desktop session is required.** A service, or an SSH session
+  without a desktop, captures black.
+
+Dark mode is `AppsUseLightTheme` / `SystemUsesLightTheme` under
+`HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize`. It
+affects newly drawn chrome, so set it **before** launching the app — anything
+that reads the theme only at startup needs a restart.
+
+The adapter falls back to `CopyFromScreen` at the window rect when
+`PrintWindow` fails, which is only valid because it raises the window first.
 
 ## Linux desktop
 
